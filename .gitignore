@@ -1,0 +1,6 @@
+/pk95dyndns
+/data/
+*.db
+*.db-*
+secret.key
+.env

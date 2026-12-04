@@ -1,0 +1,21 @@
+# PK95 DynDNS standalone (without PK95 Core). Start: docker compose up -d
+# There is no web interface of its own: the app is driven through its API (docs/api.md) with
+# PK95DYNDNS_TOKEN (at least 32 characters). Under PK95 Core, Core starts the container itself.
+#
+# network_mode host: the app reads the host's IPv6 addresses and prefix (prefix + interface ID
+# for hosts behind the router); with Docker NAT it would only see the bridge.
+services:
+  dyndns:
+    image: ghcr.io/philippkuhlmann/pk95-dyndns:latest
+    container_name: pk95-dyndns
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      PK95DYNDNS_LISTEN: 127.0.0.1:8470
+      PK95DYNDNS_TOKEN: ${PK95DYNDNS_TOKEN:?set PK95DYNDNS_TOKEN (at least 32 characters) in .env}
+      TZ: Europe/Berlin
+    volumes:
+      - pk95dyndns_data:/var/lib/pk95dyndns
+
+volumes:
+  pk95dyndns_data:

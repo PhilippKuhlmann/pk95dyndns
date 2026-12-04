@@ -341,7 +341,11 @@ func (a *API) handleAccountDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n := counts[acc.ID]; n > 0 {
-		writeError(w, http.StatusConflict, fmt.Sprintf("Das Konto wird von %d Einträgen verwendet.", n))
+		noun := "Einträgen"
+		if n == 1 {
+			noun = "Eintrag"
+		}
+		writeError(w, http.StatusConflict, fmt.Sprintf("Das Konto wird von %d %s verwendet.", n, noun))
 		return
 	}
 	if err := a.d.Store.DeleteAccount(acc.ID); err != nil {

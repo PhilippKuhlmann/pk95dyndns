@@ -241,7 +241,11 @@ func TestAccountsWriteOnlySecrets(t *testing.T) {
 
 	// Delete is refused while entries use the account.
 	e.mustStatus(e.do("POST", "/api/entries", `{"hostname":"home.example.com","account_id":1}`), 201)
-	e.mustStatus(e.do("DELETE", "/api/accounts/1", ""), 409)
+	r = e.do("DELETE", "/api/accounts/1", "")
+	e.mustStatus(r, 409)
+	if !strings.Contains(r.Body, "von 1 Eintrag verwendet") {
+		t.Fatalf("singular: %s", r.Body)
+	}
 	e.mustStatus(e.do("DELETE", "/api/entries/1", ""), 204)
 	e.mustStatus(e.do("DELETE", "/api/accounts/1", ""), 204)
 }

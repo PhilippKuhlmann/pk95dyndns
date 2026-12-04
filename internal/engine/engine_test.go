@@ -280,7 +280,8 @@ func TestUpdateOnlyOnChangeAndForced(t *testing.T) {
 	h.clk.add(5 * time.Minute)
 	h.setIP("203.0.113.11")
 	h.check()
-	if h.prov.count() != 2 || h.prov.last().IPv4 != "203.0.113.11" || h.ev.count(events.IPChanged) != 1 {
+	if h.prov.count() != 2 || h.prov.last().IPv4 != "203.0.113.11" || h.ev.count(events.IPChanged) != 1 ||
+		!strings.Contains(h.ev.text[len(h.ev.text)-1], "1 Eintrag aktualisiert") {
 		t.Fatalf("change: %d events %v", h.prov.count(), h.ev.list)
 	}
 	ups := h.history("update")
@@ -389,8 +390,8 @@ func TestBadAuthBlocksAccount(t *testing.T) {
 			t.Fatalf("entry %d: %+v", id, got)
 		}
 	}
-	if h.ev.count(events.AuthFailed) != 1 {
-		t.Fatalf("events %v", h.ev.list)
+	if h.ev.count(events.AuthFailed) != 1 || !strings.Contains(h.ev.text[len(h.ev.text)-1], "2 Einträge sind angehalten") {
+		t.Fatalf("events %v %v", h.ev.list, h.ev.text)
 	}
 	h.clk.add(time.Hour)
 	h.check()

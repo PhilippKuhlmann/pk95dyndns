@@ -349,7 +349,7 @@ func (e *Engine) Check(ctx context.Context, detect bool) {
 		}
 		label := map[string]string{"ipv4": "IPv4-Adresse", "ipv6": "IPv6-Adresse", "ipv6_prefix": "IPv6-Präfix"}[c.family]
 		e.ev.Send(events.IPChanged, events.Info, "DynDNS: Neue "+label,
-			fmt.Sprintf("%s → %s. %d Einträge aktualisiert.", c.old, c.new, good),
+			fmt.Sprintf("%s → %s. %s aktualisiert.", c.old, c.new, countEntries(good)),
 			map[string]any{"family": c.family, "old_ip": c.old, "new_ip": c.new, "entries": good})
 	}
 	e.mu.Lock()
@@ -817,8 +817,25 @@ func (e *Engine) authFailed(acct *store.Account, msg string) {
 		slog.Error("entries cannot be blocked", "account", acct.ID, "error", err)
 	}
 	e.ev.Send(events.AuthFailed, events.Critical, "DynDNS: Anmeldung bei "+e.providerName(acct.Provider)+" fehlgeschlagen",
-		fmt.Sprintf("Das Konto „%s“ wurde abgelehnt. %d Einträge sind angehalten, bis die Zugangsdaten geändert werden.", acct.Name, n),
+		fmt.Sprintf("Das Konto „%s“ wurde abgelehnt. %s angehalten, bis die Zugangsdaten geändert werden.", acct.Name,
+			entriesAre(n)),
 		map[string]any{"account_id": acct.ID, "account": acct.Name, "provider": acct.Provider, "entries": n})
+}
+
+// countEntries returns "1 Eintrag" or "n Einträge".
+func countEntries(n int) string {
+	if n == 1 {
+		return "1 Eintrag"
+	}
+	return fmt.Sprintf("%d Einträge", n)
+}
+
+// entriesAre returns "1 Eintrag ist" or "n Einträge sind".
+func entriesAre(n int) string {
+	if n == 1 {
+		return "1 Eintrag ist"
+	}
+	return countEntries(n) + " sind"
 }
 
 func (e *Engine) providerName(id string) string {

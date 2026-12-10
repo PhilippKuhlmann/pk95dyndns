@@ -58,7 +58,7 @@ Alle Einzelheiten (Quellen, Wartezeiten, Sperrgründe, Verschlüsselung): [docs/
 ## Installation über PK95 Core (empfohlen)
 
 1. PK95 Core installieren: ein Befehl auf dem Proxmox-Host, siehe
-   [PK95 Core → Installation](https://github.com/PhilippKuhlmann/pk95core#installation-auf-proxmox-ein-befehl).
+   [PK95 Core → Installation](https://github.com/PhilippKuhlmann/pk95core#installation).
 2. In Core links auf **Apps** gehen, unter **Verfügbar** bei „PK95 DynDNS“ auf **Installieren** klicken.
 3. Einrichten unter **PK95 DynDNS** in der Seitenleiste:
    - **Konten** → **Konto anlegen**: Anbieter wählen und die Zugangsdaten eintragen (z. B. Cloudflare-API-Token

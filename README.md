@@ -80,9 +80,10 @@ HTTPS zu den Anbietern.
 
 ## Eigenständig installieren (ohne Core)
 
-Ohne Core gibt es **keine eigene Oberfläche**: Die App arbeitet genauso (Erkennung, Aktualisierung, Verlauf), wird
-aber nur über ihre HTTP-API bedient, beschrieben in [docs/api.md](docs/api.md). Benachrichtigungen landen nur im
-Protokoll des Containers. Wer Seiten zum Klicken möchte, nimmt PK95 Core.
+Ohne Core arbeitet die App genauso (Erkennung, Aktualisierung, Verlauf). Bedient wird sie dann über ihre HTTP-API,
+beschrieben in [docs/api.md](docs/api.md), oder über die eigene Oberfläche, sobald ein Passwort gesetzt ist (siehe
+[Eigenständig mit Oberfläche](#eigenständig-mit-oberfläche)). Benachrichtigungen landen nur im Protokoll des
+Containers.
 
 **Voraussetzungen**
 
@@ -158,6 +159,65 @@ docker run --rm -v pk95dyndns_data:/data -v "$PWD":/backup debian:trixie-slim \
 docker compose start
 ```
 
+## Eigenständig mit Oberfläche
+
+Mit `PK95_UI_PASSWORD` (oder `PK95_UI_PASSWORD_HASH`) bringt PK95 DynDNS eigene Seiten im Design von PK95 Core mit:
+Übersicht, Einträge, Konten, Verlauf und Einstellungen wie in Core, hell und dunkel, vom Telefon bis zum Desktop. Die
+Anmeldung gilt für einen Benutzer (Vorgabe `admin`); nach 8 Fehlversuchen in 10 Minuten wartet sie. Zugangsdaten der
+Anbieter lassen sich nur setzen, nie anzeigen. Ohne diese Variablen gibt es keine Seiten, auch nicht unter Core, und
+die API bleibt, wie sie ist.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/standalone-dark.png">
+  <img alt="PK95 DynDNS eigenständig: Übersicht mit Anmeldung, Seitenleiste und den erkannten Adressen" src="docs/screenshots/standalone-light.png">
+</picture>
+
+**Erster Start mit `docker run`** (Passwort in `.env`, nicht in der Shell-Historie):
+
+```bash
+echo "PK95_UI_PASSWORD=$(openssl rand -base64 18)" > .env
+docker run -d --name pk95-dyndns --restart unless-stopped --network host --env-file .env \
+  -e PK95DYNDNS_LISTEN=0.0.0.0:8470 -e TZ=Europe/Berlin \
+  -v pk95dyndns_data:/var/lib/pk95dyndns ghcr.io/philippkuhlmann/pk95-dyndns:1.1.0
+cat .env
+```
+
+Danach `http://<Host>:8470` öffnen und mit `admin` und dem Passwort aus `.env` anmelden.
+
+**Oder mit `compose.yaml`:**
+
+```yaml
+services:
+  dyndns:
+    image: ghcr.io/philippkuhlmann/pk95-dyndns:1.1.0
+    container_name: pk95-dyndns
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      # 0.0.0.0 = interface in the LAN; behind an HTTPS proxy 127.0.0.1:8470 is enough.
+      PK95DYNDNS_LISTEN: 0.0.0.0:8470
+      PK95_UI_USER: admin
+      PK95_UI_PASSWORD: ${PK95_UI_PASSWORD:?PK95_UI_PASSWORD in .env setzen}
+      # Instead of the password: a bcrypt hash, with every $ written as $$.
+      # PK95_UI_PASSWORD_HASH: $$2y$$10$$...
+      # Optional, only for scripts against /api/: at least 32 characters.
+      # PK95DYNDNS_TOKEN: ${PK95DYNDNS_TOKEN}
+      TZ: Europe/Berlin
+    volumes:
+      - pk95dyndns_data:/var/lib/pk95dyndns
+
+volumes:
+  pk95dyndns_data:
+    name: pk95dyndns_data
+```
+
+Einen bcrypt-Hash statt des Passworts erzeugt z. B.
+`docker run --rm httpd:2.4-alpine htpasswd -nbB admin '<Passwort>' | cut -d: -f2`.
+
+Die Oberfläche spricht schlichtes HTTP. Im LAN reicht das; von außen gehört ein Reverse-Proxy mit HTTPS davor (er
+setzt `X-Forwarded-Proto: https`, dann ist das Sitzungs-Cookie `Secure`). Der API-Token ist für die Oberfläche nicht
+nötig und erreicht den Browser nie; mit Token bleibt `/api/` für Skripte offen wie bisher.
+
 ## Konfiguration
 
 | Variable | Vorgabe | Bedeutung |
@@ -166,6 +226,9 @@ docker compose start
 | `PK95DYNDNS_TOKEN` | – | API-Token ohne Core, mindestens 32 Zeichen |
 | `PK95DYNDNS_DATA_DIR` | `/var/lib/pk95dyndns` | Datenbank und `secret.key` |
 | `PK95DYNDNS_SECRET_KEY` | – | Schlüssel für die Zugangsdaten statt `secret.key` (base64, 32 Byte) |
+| `PK95_UI_PASSWORD` | – | Schaltet die eigene Oberfläche ein: Passwort für die Anmeldung |
+| `PK95_UI_PASSWORD_HASH` | – | Statt des Passworts sein bcrypt-Hash (`$2y$…`) |
+| `PK95_UI_USER` | `admin` | Benutzername für die Anmeldung |
 | `TZ` | – | Zeitzone für das Protokoll |
 
 Unter Core setzt Core selbst `PK95_CORE_MODE`, `PK95_CORE_URL` und `PK95_CORE_TOKEN`; dann gilt der Core-Token und
@@ -185,3 +248,11 @@ auf Deutsch, Beispielwerte nur aus `example.com`, `192.0.2.0/24`, `203.0.113.0/2
 laufen gegen nachgebaute Anbieter, nie gegen echte. Ein Tag `vX.Y.Z` baut das Image und setzt `latest`.
 Aufbau und Entscheidungen: [docs/design.md](docs/design.md), API: [docs/api.md](docs/api.md), noch offene Abnahme
 mit echten Konten: [docs/funktionen.md](docs/funktionen.md#abnahme-mit-echten-konten).
+
+Die Oberfläche nutzt das UI-Kit aus PK95 Core: `internal/ui/web/ui/` ist eine unveränderte Kopie von `ui-kit/dist`
+(derzeit v1.35.0), eingebettet per `go:embed`. Aktualisieren:
+
+```bash
+rm -rf internal/ui/web/ui && mkdir internal/ui/web/ui
+git -C ~/code/PK95Core archive v1.35.0 ui-kit/dist | tar -x --strip-components=2 -C internal/ui/web/ui
+```

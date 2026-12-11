@@ -1,0 +1,217 @@
+{{/* Einstellungen: resources/views/modules/dyndns/settings.blade.php of PK95 Core. */ -}}
+{{define "content" -}}
+<div x-data="settings" data-page="settings">
+    <div class="flex flex-wrap w-full items-center justify-between gap-3 px-3 pt-4 pb-1">
+        <div class="flex min-w-0 flex-col">
+            <h1 class="flex flex-wrap items-center gap-3 text-2xl font-CoconPro text-gray-900 dark:text-gray-100">Einstellungen</h1>
+        </div>
+    </div>
+
+    <template x-if="loadError">
+        <div class="{{cls "callout-gelb"}} m-3" data-load-error>
+            <div class="min-w-0 flex-1">
+                <div class="{{cls "callout-gelb-head"}}">PK95 DynDNS antwortet nicht</div>
+                <div class="{{cls "callout-gelb-text"}}" x-text="loadError"></div>
+            </div>
+            <div class="flex shrink-0 items-center gap-2">
+                <button type="button" class="{{cls "btn-gray"}}" x-on:click="retry()">{{icon "refresh" "h-4 w-4"}}Erneut versuchen</button>
+            </div>
+        </div>
+    </template>
+
+    <template x-if="loaded">
+        <div class="grid grid-cols-1 xl:grid-cols-2">
+            {{/* the check */}}
+            <div class="{{cls "panel"}} m-3" data-section="check">
+                <div class="font-DINPro-bold text-gray-900 dark:text-gray-100">Prüfung</div>
+                <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Wie oft PK95 DynDNS die eigenen Adressen ermittelt. Aktualisiert wird nur, wenn sich eine Adresse geändert hat.</p>
+                <form x-on:submit.prevent="save('check')" class="mt-3 flex flex-col gap-4" novalidate>
+                    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        {{template "number" (dict "id" "dd-interval" "key" "check_interval_minutes" "label" "Prüfen alle" "min" "1" "max" "60" "help" "Minuten, 1 bis 60")}}
+                        {{template "number" (dict "id" "dd-force" "key" "force_update_days" "label" "Auffrischen nach" "min" "0" "max" "60" "help" "Tage ohne Änderung, nach denen trotzdem aktualisiert wird; 0 = nie. Manche Anbieter löschen Namen, die nie aufgefrischt werden.")}}
+                        {{template "number" (dict "id" "dd-max" "key" "max_updates_per_day" "label" "Höchstens je Eintrag und Tag" "min" "4" "max" "288" "help" "4 bis 288 Aktualisierungen. Darüber wird der Eintrag angehalten (Schutz vor einer Sperre beim Anbieter).")}}
+                        {{template "number" (dict "id" "dd-hist" "key" "history_days" "label" "Verlauf aufbewahren" "min" "7" "max" "365" "help" "Tage, 7 bis 365")}}
+                    </div>
+                    <label class="mt-1 inline-flex items-start gap-2">
+                        <input type="checkbox" class="{{cls "checkbox"}}" x-model="s.dns_verify">
+                        <span class="text-sm text-gray-700 dark:text-gray-300">Im DNS nachsehen<span class="block text-xs text-gray-500 dark:text-gray-400">Fragt die Namen über einen öffentlichen Resolver ab und aktualisiert neu, wenn dort länger eine andere Adresse steht (z. B. von Hand geändert).</span></span>
+                    </label>
+                    <div><button type="submit" class="{{cls "btn"}}" x-bind:disabled="!!busy['save-check']">Speichern</button></div>
+                </form>
+            </div>
+
+            {{/* FRITZ!Box */}}
+            <div class="{{cls "panel"}} m-3" data-section="fritzbox">
+                <div class="font-DINPro-bold text-gray-900 dark:text-gray-100">FRITZ!Box</div>
+                <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Als Quelle für die IPv4-Adresse und das IPv6-Präfix, wenn sie unter „IPv4“ oder „IPv6“ eingeschaltet ist.</p>
+                <form x-data="secretFields" x-on:submit.prevent="save('fritzbox', secrets())" class="mt-3 flex flex-col gap-4" novalidate>
+                    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <div class="flex min-w-0 flex-col">
+                            <div class="flex min-h-5 items-center justify-between gap-2"><label class="{{cls "label"}}" for="dd-fb-url">Adresse</label></div>
+                            <input id="dd-fb-url" type="url" autocomplete="off" spellcheck="false" x-model="s.fritzbox.url" class="{{cls "input"}} mt-1 w-full font-mono" x-bind:class="border('fritzbox.url')">
+                            <span class="{{cls "hilfe"}}">http://fritz.box:49000 oder die Adresse im LAN</span>
+                            {{template "err" "'fritzbox.url'"}}
+                        </div>
+                        <div class="flex min-w-0 flex-col">
+                            <div class="flex min-h-5 items-center justify-between gap-2"><label class="{{cls "label"}}" for="dd-fb-mode">Zugriff</label></div>
+                            <select id="dd-fb-mode" class="{{cls "select"}} mt-1" x-bind:class="border('fritzbox.mode')" x-model="s.fritzbox.mode">
+                                <template x-for="[v, l] in fritzModes" :key="v">
+                                    <option x-bind:value="v" x-bind:selected="v === s.fritzbox.mode" x-text="l"></option>
+                                </template>
+                            </select>
+                            {{template "err" "'fritzbox.mode'"}}
+                        </div>
+                    </div>
+                    <template x-if="s.fritzbox.mode === 'tr064'">
+                        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <div class="flex min-w-0 flex-col">
+                                <div class="flex min-h-5 items-center justify-between gap-2"><label class="{{cls "label"}}" for="dd-fb-user">Benutzername</label></div>
+                                <input id="dd-fb-user" type="text" autocomplete="off" x-model="s.fritzbox.username" class="{{cls "input"}} mt-1 w-full" x-bind:class="border('fritzbox.username')">
+                                {{template "err" "'fritzbox.username'"}}
+                            </div>
+                            <div class="flex min-w-0 flex-col">
+                                <div class="flex min-h-5 items-center justify-between gap-2"><label class="{{cls "label"}}" for="dd-fb-pass">Kennwort</label></div>
+                                {{/* x-input.secret: write-only, „gesetzt“ with Ändern / Entfernen */}}
+                                <div class="mt-1" data-secret-field="password" x-bind:data-secret-state="password">
+                                    <template x-if="password === 'cleared'">
+                                        <div class="flex min-h-[42px] flex-wrap items-center gap-x-3 gap-y-1">
+                                            <span class="text-sm text-amber-800 dark:text-amber-300">Wird beim Speichern entfernt.</span>
+                                            <button type="button" class="{{cls "link"}}" x-on:click="password = 'set'">Rückgängig</button>
+                                        </div>
+                                    </template>
+                                    <template x-if="password === 'set'">
+                                        <div class="flex min-h-[42px] flex-wrap items-center gap-x-3 gap-y-1">
+                                            <span class="inline-flex items-center gap-1 rounded bg-green-100 px-1.5 py-0.5 text-xs font-medium text-green-800 dark:bg-green-900/60 dark:text-green-100">{{icon "check" "h-3 w-3"}}gesetzt</span>
+                                            <button type="button" class="{{cls "link"}}" data-secret-change x-on:click="password = 'input'">Ändern</button>
+                                            <button type="button" class="text-sm font-medium text-red-700 hover:underline dark:text-red-400" x-on:click="password = 'cleared'">Entfernen</button>
+                                        </div>
+                                    </template>
+                                    <template x-if="password === 'input'">
+                                        <div>
+                                            <div class="relative" x-data="{ show: false }">
+                                                <input id="dd-fb-pass" type="password" x-bind:type="show ? 'text' : 'password'" data-secret="password" autocomplete="new-password" spellcheck="false"
+                                                    x-bind:placeholder="s.fritzbox.password_set ? 'Neues Kennwort' : null" class="w-full rounded-lg shadow-xs dark:bg-gray-700 dark:text-gray-100 pr-10" x-bind:class="border('fritzbox.password')">
+                                                <button type="button" x-on:click="show = !show" tabindex="-1" x-bind:aria-label="show ? 'Eingabe verbergen' : 'Eingabe anzeigen'"
+                                                    class="absolute inset-y-0 right-0 flex items-center px-3 text-gray-400 hover:text-cerulean-600 focus:outline-hidden dark:text-gray-500 dark:hover:text-gray-300">
+                                                    <span x-show="!show">{{icon "eye" "h-5 w-5"}}</span>
+                                                    <span x-show="show" x-cloak>{{icon "eye-off" "h-5 w-5"}}</span>
+                                                </button>
+                                            </div>
+                                            <template x-if="s.fritzbox.password_set">
+                                                <button type="button" class="mt-1 {{cls "link"}}" x-on:click="password = 'set'">Gespeicherten Wert behalten</button>
+                                            </template>
+                                        </div>
+                                    </template>
+                                </div>
+                                {{template "err" "'fritzbox.password'"}}
+                            </div>
+                        </div>
+                    </template>
+                    <template x-if="s.fritzbox.mode !== 'tr064'">
+                        <p class="text-xs text-gray-500 dark:text-gray-400">UPnP braucht in der FRITZ!Box unter Heimnetz → Netzwerk → Netzwerkeinstellungen „Statusinformationen über UPnP übertragen“.</p>
+                    </template>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button type="submit" class="{{cls "btn"}}" x-bind:disabled="!!busy['save-fritzbox']">Speichern</button>
+                        <button type="button" class="{{cls "btn-gray"}}" x-on:click="testFritzbox()" x-bind:disabled="!!busy['fritz-test']">Verbindung testen</button>
+                        <span class="text-xs text-gray-500 dark:text-gray-400">Der Test nutzt die gespeicherten Einstellungen.</span>
+                    </div>
+                    <template x-if="fritzResult">
+                        <div class="rounded-lg px-3 py-2 text-sm" x-bind:class="fritzResult.ok ? 'bg-green-50 text-green-900 dark:bg-green-900/30 dark:text-green-100' : 'bg-amber-50 text-amber-900 dark:bg-amber-900/30 dark:text-amber-100'"
+                            x-bind:data-fritz-result="fritzResult.ok ? 'ok' : 'failed'">
+                            <template x-if="fritzResult.ok">
+                                <span>Die FRITZ!Box antwortet.
+                                    <template x-if="fritzResult.ipv4"><span>IPv4 <span class="font-mono" x-text="fritzResult.ipv4"></span></span></template>
+                                    <template x-if="fritzResult.ipv6_prefix"><span>· IPv6-Präfix <span class="font-mono" x-text="fritzResult.ipv6_prefix"></span></span></template>
+                                </span>
+                            </template>
+                            <span x-text="fritzResult.message"></span>
+                        </div>
+                    </template>
+                </form>
+            </div>
+
+            {{/* IPv4 and IPv6 sources */}}
+            {{template "sources" (dict "family" "ipv4" "title" "IPv4" "intro" "Woher die öffentliche IPv4-Adresse kommt. Gefragt wird der Reihe nach; eine neue Adresse von einem Webdienst muss eine zweite Quelle bestätigen.")}}
+            {{template "sources" (dict "family" "ipv6" "title" "IPv6" "intro" "Woher die IPv6-Adresse und das Präfix kommen. Ohne Quelle gibt es kein IPv6. Die Schnittstelle zuerst, weil Webdienste bei Privacy Extensions eine wechselnde Adresse sehen.")}}
+        </div>
+    </template>
+</div>
+{{- end}}
+
+{{/* A number field of the check (x-field + x-input.text type=number). */}}
+{{define "number" -}}
+<div class="flex min-w-0 flex-col">
+    <div class="flex min-h-5 items-center justify-between gap-2"><label class="{{cls "label"}}" for="{{.id}}">{{.label}}</label></div>
+    <input id="{{.id}}" type="number" min="{{.min}}" max="{{.max}}" x-model="s.{{.key}}" class="{{cls "input"}} mt-1 w-36" x-bind:class="border('{{.key}}')">
+    <span class="{{cls "hilfe"}}">{{.help}}</span>
+    {{template "err" (printf "'%s'" .key)}}
+</div>
+{{- end}}
+
+{{/* The sources and web services of a family, IPv6 with the interface. */}}
+{{define "sources" -}}
+<div class="{{cls "panel"}} m-3" data-section="{{.family}}">
+    <div class="font-DINPro-bold text-gray-900 dark:text-gray-100">{{.title}}</div>
+    <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{.intro}}</p>
+    <form x-on:submit.prevent="save('{{.family}}')" class="mt-3 flex flex-col gap-4" novalidate>
+        <div class="flex min-w-0 flex-col">
+            <div class="flex min-h-5 items-center justify-between gap-2"><label class="{{cls "label"}}">Quellen</label></div>
+            <ol class="mt-1 divide-y divide-gray-100 rounded-lg border border-gray-200 dark:divide-gray-700 dark:border-gray-700" data-sources="{{.family}}">
+                <template x-for="row in sourceRows('{{.family}}')" :key="row.id">
+                    <li class="flex items-center gap-2 px-3 py-1.5" x-bind:data-source="row.id" x-bind:data-on="row.pos >= 0 ? 'true' : 'false'">
+                        <input type="checkbox" x-bind:id="'src-{{.family}}-' + row.id" x-bind:checked="row.pos >= 0" x-on:click="toggleSource('{{.family}}', row.id)"
+                            class="rounded border-gray-300 text-cerulean-600 focus:ring-cerulean-500 dark:border-gray-600 dark:bg-gray-700">
+                        <label x-bind:for="'src-{{.family}}-' + row.id" class="min-w-0 flex-1 text-sm" x-bind:class="row.pos >= 0 ? 'text-gray-900 dark:text-gray-100' : 'text-gray-500 dark:text-gray-400'">
+                            <template x-if="row.pos >= 0"><span class="mr-1 tabular-nums text-gray-500 dark:text-gray-400" x-text="(row.pos + 1) + '.'"></span></template><span x-text="row.label"></span>
+                        </label>
+                        <template x-if="row.pos >= 0 && row.count > 1">
+                            <span class="flex items-center gap-2">
+                                <button type="button" x-on:click="moveSource('{{.family}}', row.id, -1)" x-bind:disabled="row.pos === 0" aria-label="Nach oben" data-tip="Nach oben"
+                                    class="rounded p-1 text-gray-500 hover:bg-gray-100 disabled:opacity-30 dark:text-gray-400 dark:hover:bg-gray-700">{{icon "chevron-down" "h-4 w-4 rotate-180"}}</button>
+                                <button type="button" x-on:click="moveSource('{{.family}}', row.id, 1)" x-bind:disabled="row.pos === row.count - 1" aria-label="Nach unten" data-tip="Nach unten"
+                                    class="rounded p-1 text-gray-500 hover:bg-gray-100 disabled:opacity-30 dark:text-gray-400 dark:hover:bg-gray-700">{{icon "chevron-down" "h-4 w-4"}}</button>
+                            </span>
+                        </template>
+                    </li>
+                </template>
+            </ol>
+            {{template "err" (printf "'%s_sources'" .family)}}
+        </div>
+        <div class="flex min-w-0 flex-col">
+            <div class="flex min-h-5 items-center justify-between gap-2"><label class="{{cls "label"}}" for="dd-{{.family}}-services">Webdienste</label></div>
+            <textarea id="dd-{{.family}}-services" rows="3" spellcheck="false" x-model="s.{{.family}}_services" class="{{cls "textarea"}} mt-1" x-bind:class="border('{{.family}}_services')"></textarea>
+            <span class="{{cls "hilfe"}}">Eine https-Adresse pro Zeile, 1 bis 10. Jeder Dienst muss nur die Adresse als Text liefern.</span>
+            {{template "err" (printf "'%s_services'" .family)}}
+        </div>
+        {{- if eq .family "ipv6"}}
+        <div class="flex min-w-0 flex-col">
+            <div class="flex min-h-5 items-center justify-between gap-2"><label class="{{cls "label"}}" for="dd-iface">Schnittstelle</label></div>
+            <select id="dd-iface" class="{{cls "select"}} mt-1" x-bind:class="border('ipv6_interface')" x-model="s.ipv6_interface">
+                <option value="" x-bind:selected="!s.ipv6_interface" x-text="'Automatisch' + (defaultIface() ? ' (Standardroute: ' + defaultIface() + ')' : '')"></option>
+                <template x-for="i in ifaceList()" :key="i.name">
+                    <option x-bind:value="i.name" x-bind:selected="i.name === s.ipv6_interface" x-text="i.name"></option>
+                </template>
+                <template x-if="ifaceMissing()">
+                    <option x-bind:value="s.ipv6_interface" selected x-text="s.ipv6_interface + ' (nicht gefunden)'"></option>
+                </template>
+            </select>
+            <span class="{{cls "hilfe"}}">Für die Quelle „Netzwerkschnittstelle“ und das Präfix der Einträge mit Interface-ID.</span>
+            <template x-if="shownAddresses().length">
+                <ul class="mt-2 space-y-0.5 text-xs" data-iface-addresses>
+                    <template x-for="a in shownAddresses()" :key="a.address">
+                        <li class="font-mono break-all" x-bind:class="a.usable ? 'text-gray-800 dark:text-gray-200' : 'text-gray-400 dark:text-gray-500'">
+                            <span x-text="a.address + '/' + a.prefix_len"></span> <span class="font-sans" x-text="addressNote(a)"></span>
+                        </li>
+                    </template>
+                </ul>
+            </template>
+            <template x-if="interfaces && !shownAddresses().length">
+                <p class="mt-2 text-xs text-amber-800 dark:text-amber-300">Diese Schnittstelle hat keine globale IPv6-Adresse.</p>
+            </template>
+            {{template "err" "'ipv6_interface'"}}
+        </div>
+        {{- end}}
+        <div><button type="submit" class="{{cls "btn"}}" x-bind:disabled="!!busy['save-{{.family}}']">Speichern</button></div>
+    </form>
+</div>
+{{- end}}

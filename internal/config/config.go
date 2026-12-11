@@ -19,6 +19,11 @@ type Env struct {
 	CoreURL   string
 	CoreToken string
 	Token     string // standalone API token
+
+	// The standalone web interface (internal/ui): on only with a password.
+	UIUser         string
+	UIPassword     string
+	UIPasswordHash string // bcrypt
 }
 
 // FromEnv reads the environment.
@@ -31,6 +36,10 @@ func FromEnv() Env {
 		CoreURL:   os.Getenv("PK95_CORE_URL"),
 		CoreToken: os.Getenv("PK95_CORE_TOKEN"),
 		Token:     os.Getenv("PK95DYNDNS_TOKEN"),
+
+		UIUser:         getenv("PK95_UI_USER", "admin"),
+		UIPassword:     os.Getenv("PK95_UI_PASSWORD"),
+		UIPasswordHash: os.Getenv("PK95_UI_PASSWORD_HASH"),
 	}
 	return e
 }

@@ -20,6 +20,7 @@ import (
 	"pk95dyndns/internal/provider"
 	"pk95dyndns/internal/secrets"
 	"pk95dyndns/internal/store"
+	"pk95dyndns/internal/ui"
 )
 
 // version is set at build time (-ldflags "-X main.version=1.2.3").
@@ -56,9 +57,13 @@ func run() error {
 	if env.CoreMode {
 		token = env.CoreToken
 	}
+	uiCfg := ui.Config{User: env.UIUser, Password: env.UIPassword, PasswordHash: env.UIPasswordHash, Version: version}
 	if len(token) < 32 {
-		slog.Warn("no API token of at least 32 characters: only /core/health answers",
-			"core_mode", env.CoreMode)
+		msg := "no API token of at least 32 characters: only /core/health answers"
+		if uiCfg.Enabled() {
+			msg = "no API token of at least 32 characters: /api/ is closed, the web interface works"
+		}
+		slog.Warn(msg, "core_mode", env.CoreMode)
 	}
 
 	ua := "PK95-DynDNS/" + version + " (+https://github.com/philippkuhlmann/pk95dyndns)"
@@ -76,7 +81,16 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	handler := api.New(api.Deps{Version: version, CoreMode: env.CoreMode, Token: token, Store: st, Engine: eng, Detector: det})
+	var handler http.Handler = api.New(api.Deps{Version: version, CoreMode: env.CoreMode, Token: token, Store: st, Engine: eng, Detector: det})
+	// the standalone web interface: only with a password (PK95_UI_PASSWORD or PK95_UI_PASSWORD_HASH)
+	if uiCfg.Enabled() {
+		web, err := ui.New(uiCfg, handler)
+		if err != nil {
+			return err
+		}
+		handler = web
+		slog.Info("web interface on", "user", uiCfg.User)
+	}
 	srv := &http.Server{
 		Addr: env.Listen, Handler: handler,
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,

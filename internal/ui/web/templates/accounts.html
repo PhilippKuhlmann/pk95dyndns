@@ -1,0 +1,177 @@
+{{/* Konten: resources/views/modules/dyndns/accounts.blade.php of PK95 Core. */ -}}
+{{define "content" -}}
+<div x-data="accounts" data-page="accounts">
+    <div class="flex flex-wrap w-full items-center justify-between gap-3 px-3 pt-4 pb-1">
+        <div class="flex min-w-0 flex-col">
+            <h1 class="flex flex-wrap items-center gap-3 text-2xl font-CoconPro text-gray-900 dark:text-gray-100">Konten</h1>
+            <div class="mt-0.5 text-sm text-gray-500 dark:text-gray-400">Die Zugangsdaten je Anbieter. Ein Konto kann mehrere Einträge versorgen, z. B. ein Cloudflare-Token für mehrere Namen.</div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3" x-show="editing === null && providerList().length" x-cloak>
+            <button type="button" class="{{cls "btn"}}" x-on:click="create()">{{icon "plus" "h-4 w-4"}}Konto anlegen</button>
+        </div>
+    </div>
+
+    {{template "loaderror"}}
+
+    <template x-if="tested">
+        <div class="m-3" x-bind:class="tested.ok === true ? '{{cls "callout"}}' : '{{cls "callout-gelb"}}'" x-bind:data-test-result="JSON.stringify(tested.ok)">
+            <div class="min-w-0 flex-1">
+                <div x-bind:class="tested.ok === true ? '{{cls "callout-head"}}' : '{{cls "callout-gelb-head"}}'" x-text="testTitle()"></div>
+                <div x-bind:class="tested.ok === true ? '{{cls "callout-text"}}' : '{{cls "callout-gelb-text"}}'" x-text="tested.message"></div>
+            </div>
+            <div class="flex shrink-0 items-center gap-2">
+                <button type="button" class="{{cls "sym-grau"}}" data-tip="Hinweis schließen" aria-label="Hinweis schließen" x-on:click="tested = null">{{icon "x" "h-4 w-4"}}</button>
+            </div>
+        </div>
+    </template>
+
+    {{/* the form dialog (x-modal size xl, with write-only secrets) */}}
+    <div x-on:pk95-close="editing = null">
+        <template x-if="editing !== null">
+            <div class="fixed inset-0 z-[55] flex items-stretch justify-center sm:items-center sm:p-4"
+                x-data="modal({ close: 'cancel' })" x-on:keydown.escape.prevent.stop="requestClose()" x-on:keydown.tab="trap($event)" data-modal>
+                <div class="absolute inset-0 bg-gray-900/60 transition-opacity duration-150 dark:bg-black/70" x-bind:class="shown ? 'opacity-100' : 'opacity-0'"
+                    x-on:click="requestClose()" aria-hidden="true"></div>
+                <div x-ref="panel" role="dialog" aria-modal="true" aria-labelledby="dialog-title"
+                    class="relative flex h-dvh w-full flex-col bg-white shadow-xl transition-opacity duration-150 sm:h-auto sm:max-h-[calc(100dvh-2rem)] sm:rounded-xl sm:border sm:border-gray-200 dark:bg-gray-800 sm:dark:border-gray-700 sm:max-w-3xl"
+                    x-bind:class="shown ? 'opacity-100' : 'opacity-0'">
+                    {{template "modal-head"}}
+                    <form class="flex min-h-0 flex-1 flex-col" x-on:submit.prevent="save(secrets())" novalidate>
+                        <div x-ref="body" class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 [&>*:first-child]:mt-0" x-on:input="dirty = true" x-on:change="dirty = true">
+                            <div class="mt-2 grid grid-cols-1 gap-4 md:grid-cols-2">
+                                <div class="flex min-w-0 flex-col">
+                                    <div class="flex min-h-5 items-center justify-between gap-2"><label class="{{cls "label"}}" for="acc-name">Name<span class="ml-0.5 text-red-500" aria-hidden="true">*</span></label></div>
+                                    <input id="acc-name" type="text" maxlength="60" x-model="form.name" class="{{cls "input"}} mt-1 w-full" x-bind:class="border('name')">
+                                    <span class="{{cls "hilfe"}}">Zum Wiedererkennen, z. B. „Cloudflare privat“.</span>
+                                    {{template "err" "'name'"}}
+                                </div>
+                                <div class="flex min-w-0 flex-col">
+                                    <div class="flex min-h-5 items-center justify-between gap-2"><label class="{{cls "label"}}" for="acc-provider">Anbieter</label></div>
+                                    <template x-if="editing === 'new'">
+                                        <select id="acc-provider" class="{{cls "select"}} mt-1" x-bind:class="border('provider')" x-on:change="providerChanged($event.target.value)">
+                                            <template x-for="p in providerList()" :key="p.id">
+                                                <option x-bind:value="p.id" x-bind:selected="p.id === form.provider" x-text="p.name || p.id"></option>
+                                            </template>
+                                        </select>
+                                    </template>
+                                    <template x-if="editing !== 'new'">
+                                        <p class="mt-1 flex min-h-[42px] items-center text-sm text-gray-900 dark:text-gray-100" x-text="providerName(form.provider)"></p>
+                                    </template>
+                                    <template x-if="editing !== 'new'"><span class="{{cls "hilfe"}}">Lässt sich nicht ändern.</span></template>
+                                    {{template "err" "'provider'"}}
+                                </div>
+                                <template x-if="formProvider() && (formProvider().help || formProvider().docs_url)">
+                                    <p class="text-sm text-gray-600 md:col-span-2 dark:text-gray-300" data-provider-help>
+                                        <span x-text="formProvider().help || ''"></span>
+                                        <template x-if="formProvider().docs_url">
+                                            <a x-bind:href="formProvider().docs_url" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-0.5 font-medium text-cerulean-700 hover:underline dark:text-cerulean-300">Anleitung des Anbieters{{icon "external" "h-3.5 w-3.5"}}</a>
+                                        </template>
+                                    </p>
+                                </template>
+
+                                {{template "provider-fields" (dict "model" "form.config" "key" "config" "id" "acc-config" "list" "plainList()")}}
+
+                                <template x-for="f in secretList()" :key="form.provider + f.key">
+                                    <div class="flex min-w-0 flex-col" x-bind:class="f.type === 'text' ? 'md:col-span-2' : ''">
+                                        <div class="flex min-h-5 items-center justify-between gap-2">
+                                            <label class="{{cls "label"}}" x-bind:for="'acc-secret-' + f.key"><span x-text="f.label || f.key"></span><template x-if="f.required"><span class="ml-0.5 text-red-500" aria-hidden="true">*</span></template></label>
+                                        </div>
+                                        {{/* x-input.secret: „gesetzt“ with Ändern / Entfernen, or the write-only input */}}
+                                        <div class="mt-1" x-bind:data-secret-field="f.key" x-bind:data-secret-state="secretState(f.key)">
+                                            <template x-if="secretState(f.key) === 'cleared'">
+                                                <div class="flex min-h-[42px] flex-wrap items-center gap-x-3 gap-y-1">
+                                                    <span class="text-sm text-amber-800 dark:text-amber-300">Wird beim Speichern entfernt.</span>
+                                                    <button type="button" class="{{cls "link"}}" x-on:click="keepSecret(f.key)">Rückgängig</button>
+                                                </div>
+                                            </template>
+                                            <template x-if="secretState(f.key) === 'set'">
+                                                <div class="flex min-h-[42px] flex-wrap items-center gap-x-3 gap-y-1">
+                                                    <span class="inline-flex items-center gap-1 rounded bg-green-100 px-1.5 py-0.5 text-xs font-medium text-green-800 dark:bg-green-900/60 dark:text-green-100">{{icon "check" "h-3 w-3"}}gesetzt</span>
+                                                    <button type="button" class="{{cls "link"}}" data-secret-change x-on:click="changeSecret(f.key)">Ändern</button>
+                                                    <template x-if="!f.required"><button type="button" class="text-sm font-medium text-red-700 hover:underline dark:text-red-400" x-on:click="clearSecret(f.key)">Entfernen</button></template>
+                                                </div>
+                                            </template>
+                                            <template x-if="secretState(f.key) === 'input'">
+                                                <div>
+                                                    <template x-if="f.type === 'text'">
+                                                        <textarea x-bind:id="'acc-secret-' + f.key" x-bind:data-secret="f.key" rows="3" spellcheck="false" autocomplete="off"
+                                                            x-bind:placeholder="stored[f.key] ? 'Neuer Wert' : null" class="w-full rounded-lg shadow-xs dark:bg-gray-700 dark:text-gray-100 font-mono text-xs" x-bind:class="border('secrets.' + f.key)"></textarea>
+                                                    </template>
+                                                    <template x-if="f.type !== 'text'">
+                                                        <div class="relative" x-data="{ show: false }">
+                                                            <input x-bind:id="'acc-secret-' + f.key" type="password" x-bind:type="show ? 'text' : 'password'" x-bind:data-secret="f.key" autocomplete="new-password" spellcheck="false"
+                                                                x-bind:placeholder="stored[f.key] ? 'Neuer Wert' : null" class="w-full rounded-lg shadow-xs dark:bg-gray-700 dark:text-gray-100 pr-10" x-bind:class="border('secrets.' + f.key)">
+                                                            <button type="button" x-on:click="show = !show" tabindex="-1" x-bind:aria-label="show ? 'Eingabe verbergen' : 'Eingabe anzeigen'"
+                                                                class="absolute inset-y-0 right-0 flex items-center px-3 text-gray-400 hover:text-cerulean-600 focus:outline-hidden dark:text-gray-500 dark:hover:text-gray-300">
+                                                                <span x-show="!show">{{icon "eye" "h-5 w-5"}}</span>
+                                                                <span x-show="show" x-cloak>{{icon "eye-off" "h-5 w-5"}}</span>
+                                                            </button>
+                                                        </div>
+                                                    </template>
+                                                    <template x-if="stored[f.key]">
+                                                        <button type="button" class="mt-1 {{cls "link"}}" x-on:click="keepSecret(f.key)">Gespeicherten Wert behalten</button>
+                                                    </template>
+                                                </div>
+                                            </template>
+                                        </div>
+                                        <template x-if="f.help"><span class="{{cls "hilfe"}}" x-text="f.help"></span></template>
+                                        {{template "err" "'secrets.' + f.key"}}
+                                    </div>
+                                </template>
+                            </div>
+                            <template x-if="editing !== 'new'">
+                                <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">Geänderte Zugangsdaten heben eine Sperre wegen abgelehnter Anmeldung auf; die Einträge werden bei der nächsten Prüfung aktualisiert.</p>
+                            </template>
+                        </div>
+                        {{template "modal-foot"}}
+                    </form>
+                </div>
+            </div>
+        </template>
+    </div>
+
+    <template x-if="loaded && !accounts.length && !loadError">
+        <div class="m-3 flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-gray-300 bg-white/50 px-6 py-12 text-center dark:border-gray-700 dark:bg-gray-800/40">
+            {{template "empty-icon"}}
+            <div class="text-sm text-gray-500 dark:text-gray-400">Noch keine Konten. Lege zuerst ein Konto mit den Zugangsdaten deines Anbieters an.</div>
+        </div>
+    </template>
+    <template x-if="accounts.length">
+        <div class="{{cls "panel-keins"}} relative m-3 overflow-x-auto">
+            <table class="w-full text-left text-sm text-gray-900 dark:text-gray-100" data-accounts>
+                <thead class="{{cls "thead"}}">
+                    <tr><th class="px-4 py-3">Name</th><th class="hidden px-4 py-3 md:table-cell">Anbieter</th><th class="hidden px-4 py-3 sm:table-cell">Einträge</th>
+                        <th class="px-4 py-3">Status</th><th class="px-4 py-3"><span class="sr-only">Aktionen</span></th></tr>
+                </thead>
+                <tbody class="{{cls "tbody"}}">
+                    <template x-for="a in accounts" :key="a.id">
+                        <tr x-bind:data-account="a.id">
+                            <td class="min-w-40 px-4 py-3 align-top">
+                                <button type="button" x-on:click="edit(a.id)" class="text-left font-DINPro-bold text-cerulean-700 hover:underline dark:text-cerulean-300" x-text="a.name"></button>
+                                <span class="block text-xs text-gray-500 md:hidden dark:text-gray-400" x-text="providerName(a.provider)"></span>
+                            </td>
+                            <td class="hidden px-4 py-3 align-top md:table-cell" x-text="providerName(a.provider)"></td>
+                            <td class="hidden px-4 py-3 align-top tabular-nums sm:table-cell" x-text="a.entries | 0"></td>
+                            <td class="px-4 py-3 align-top">
+                                <span x-bind:class="stateBadge(a).cls" x-bind:data-state="a.state" x-text="stateBadge(a).label"></span>
+                                <template x-if="a.state_message">
+                                    <span class="mt-1 block max-w-80 text-xs text-rose-700 dark:text-rose-300" x-text="a.state_message"></span>
+                                </template>
+                            </td>
+                            <td class="px-4 py-3 align-top">
+                                <div class="flex justify-end gap-2">
+                                    <template x-if="canTest(a)">
+                                        <button type="button" class="{{cls "btn-sm-gray"}} whitespace-nowrap" x-on:click="test(a)" x-bind:disabled="!!busy['test' + a.id]">Verbindung testen</button>
+                                    </template>
+                                    <button type="button" class="{{cls "sym"}}" data-tip="Bearbeiten" aria-label="Bearbeiten" x-on:click="edit(a.id)">{{icon "pencil" "h-4 w-4"}}</button>
+                                    <button type="button" class="{{cls "sym-rot"}}" data-tip="Löschen" aria-label="Löschen" x-on:click="askDelete(a)">{{icon "trash" "h-4 w-4"}}</button>
+                                </div>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </template>
+</div>
+{{- end}}

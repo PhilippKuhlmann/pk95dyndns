@@ -1,0 +1,151 @@
+{{/* Übersicht: resources/views/modules/dyndns/overview.blade.php of PK95 Core. */ -}}
+{{define "content" -}}
+<div x-data="overview" data-page="overview">
+    <div class="flex flex-wrap w-full items-center justify-between gap-3 px-3 pt-4 pb-1">
+        <div class="flex min-w-0 flex-col">
+            <h1 class="flex flex-wrap items-center gap-3 text-2xl font-CoconPro text-gray-900 dark:text-gray-100">Übersicht</h1>
+            <div class="mt-0.5 text-sm text-gray-500 dark:text-gray-400">Die öffentlichen Adressen dieses Anschlusses und der Stand der DynDNS-Einträge.</div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3" x-show="status" x-cloak>
+            <button type="button" class="{{cls "btn-gray"}}" x-on:click="detect()" x-bind:disabled="!!busy.detect">{{icon "refresh" "h-4 w-4"}}Adressen jetzt ermitteln</button>
+        </div>
+    </div>
+
+    {{template "loaderror"}}
+
+    <template x-if="status">
+        <div>
+            <template x-if="scheduler().state === 'paused'">
+                <div class="{{cls "callout-gelb"}} m-3" data-scheduler-paused>
+                    <div class="min-w-0 flex-1">
+                        <div class="{{cls "callout-gelb-head"}}">Prüfung angehalten</div>
+                        <div class="{{cls "callout-gelb-text"}}">Gerade läuft eine Sicherung. Danach prüft PK95 DynDNS wieder wie gewohnt.</div>
+                    </div>
+                </div>
+            </template>
+
+            <template x-if="warnings().length">
+                <div class="{{cls "panel-eng"}} m-3" data-warnings>
+                    <ul class="space-y-2">
+                        <template x-for="w in warnings()" :key="w.code + w.message">
+                            <li class="flex flex-wrap items-start gap-x-2 gap-y-1 text-sm" x-bind:data-warning="w.code">
+                                <span x-bind:class="w.level === 'critical' ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400'">{{icon "warn" "mt-0.5 h-4 w-4 shrink-0"}}</span>
+                                <span class="min-w-0 flex-1 basis-56 text-gray-800 dark:text-gray-200" x-text="w.message || w.code"></span>
+                                <template x-if="warningLink(w.code)">
+                                    <a x-bind:href="warningLink(w.code)[0]" class="ml-6 shrink-0 text-sm font-medium text-cerulean-700 hover:underline sm:ml-0 dark:text-cerulean-300" x-text="warningLink(w.code)[1]"></a>
+                                </template>
+                            </li>
+                        </template>
+                    </ul>
+                </div>
+            </template>
+
+            <div class="m-3 grid grid-cols-1 gap-3 md:grid-cols-3">
+                <template x-for="[family, title] in families" :key="family">
+                    <div class="{{cls "panel"}}" x-bind:data-ip="family">
+                        <div class="flex items-start justify-between gap-2">
+                            <span class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400" x-text="title"></span>
+                            <span x-bind:class="ipBadge(family).cls" x-bind:data-ip-state="ip(family).state" x-text="ipBadge(family).label"></span>
+                        </div>
+                        <template x-if="ip(family).address">
+                            <span x-data="{ copied: false }" class="inline-flex items-center gap-1.5 min-w-0 mt-2 font-mono text-lg font-medium break-all text-gray-900 dark:text-gray-100">
+                                <span class="min-w-0 wrap-anywhere" x-text="ip(family).address"></span>
+                                <button type="button" data-tip="Kopieren" aria-label="Kopieren" x-on:click="$kopieren(ip(family).address)"
+                                    class="shrink-0 text-gray-400 hover:text-cerulean-600 dark:text-gray-500 dark:hover:text-gray-300 focus:outline-hidden">
+                                    <span x-show="!copied">{{icon "copy" "w-4 h-4"}}</span>
+                                    <span x-show="copied" x-cloak class="text-green-600 dark:text-green-400">{{icon "check" "w-4 h-4"}}</span>
+                                </button>
+                            </span>
+                        </template>
+                        <template x-if="!ip(family).address">
+                            <p class="mt-2 text-lg text-gray-400 dark:text-gray-500">–</p>
+                        </template>
+                        <template x-if="family === 'ipv6' && ip(family).prefix">
+                            <p class="mt-1 text-sm text-gray-700 dark:text-gray-200">Präfix <span class="font-mono" data-prefix x-text="ip(family).prefix"></span></p>
+                        </template>
+                        <dl class="mt-2 space-y-0.5 text-xs text-gray-500 dark:text-gray-400">
+                            <template x-if="ip(family).source"><div x-text="'Quelle: ' + source(ip(family).source)"></div></template>
+                            <template x-if="ip(family).since"><div x-bind:data-tip="when(ip(family).since)" x-text="'Unverändert seit ' + ago(ip(family).since)"></div></template>
+                        </dl>
+                        <template x-if="ip(family).error">
+                            <p class="mt-2 text-xs text-amber-800 dark:text-amber-300" x-text="ip(family).error"></p>
+                        </template>
+                    </div>
+                </template>
+
+                <div class="{{cls "panel"}}" data-entry-counts>
+                    <div class="flex items-start justify-between gap-2">
+                        <span class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">Einträge</span>
+                        <a href="/eintraege" class="text-xs font-medium text-cerulean-700 hover:underline dark:text-cerulean-300">Alle</a>
+                    </div>
+                    <p class="mt-2 text-lg font-DINPro-bold text-gray-900 dark:text-gray-100"><span x-text="counts().ok | 0"></span> <span class="text-sm font-normal text-gray-500 dark:text-gray-400" x-text="'von ' + (counts().total | 0) + ' aktuell'"></span></p>
+                    <ul class="mt-2 flex flex-wrap gap-1.5">
+                        <template x-for="c in countBadges()" :key="c.state">
+                            <li><a x-bind:href="'/eintraege?state=' + c.state" x-bind:class="c.cls + ' hover:underline'" x-bind:data-count="c.state" x-text="c.n + ' ' + c.label"></a></li>
+                        </template>
+                    </ul>
+                    <dl class="mt-2 space-y-0.5 text-xs text-gray-500 dark:text-gray-400">
+                        <div x-text="'Zuletzt geprüft: ' + ago(scheduler().last_check_at)"></div>
+                        <template x-if="scheduler().state !== 'paused' && scheduler().next_check_at"><div x-text="'Nächste Prüfung ' + ago(scheduler().next_check_at)"></div></template>
+                    </dl>
+                </div>
+            </div>
+
+            <template x-if="detected">
+                <div class="{{cls "panel"}} m-3" data-detected>
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <h2 class="font-DINPro-bold text-gray-900 dark:text-gray-100">Antworten der Quellen</h2>
+                            <p class="text-xs text-gray-500 dark:text-gray-400">Nur zur Prüfung: aktualisiert wird bei der nächsten regulären Prüfung.</p>
+                        </div>
+                        <button type="button" class="{{cls "sym-grau"}}" data-tip="Schließen" aria-label="Schließen" x-on:click="detected = null">{{icon "x" "h-4 w-4"}}</button>
+                    </div>
+                    <div class="mt-3 overflow-x-auto">
+                        <table class="w-full text-left text-sm">
+                            <thead class="{{cls "thead"}}">
+                                <tr><th class="px-2 py-2">Familie</th><th class="px-2 py-2">Quelle</th><th class="px-2 py-2">Adresse</th><th class="px-2 py-2">Ergebnis</th><th class="hidden px-2 py-2 text-right sm:table-cell">Zeit</th></tr>
+                            </thead>
+                            <tbody class="{{cls "tbody"}}">
+                                <template x-for="(src, i) in detectedRows()" :key="i">
+                                    <tr>
+                                        <td class="px-2 py-2 align-top" x-text="src.name"></td>
+                                        <td class="px-2 py-2 align-top" x-text="source(src.id)"></td>
+                                        <td class="px-2 py-2 align-top font-mono text-xs break-all" x-text="src.address || '–'"></td>
+                                        <td class="px-2 py-2 align-top" x-bind:class="src.code !== 'ok' && 'text-amber-800 dark:text-amber-300'" x-text="sourceCode(src.code || '')"></td>
+                                        <td class="hidden px-2 py-2 text-right align-top tabular-nums sm:table-cell" x-text="(src.ms | 0) + ' ms'"></td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </template>
+
+            <div class="{{cls "panel-keins"}} m-3" data-recent>
+                <div class="flex items-center justify-between gap-2 border-b border-gray-100 px-5 py-3 dark:border-gray-700">
+                    <h2 class="font-DINPro-bold text-gray-900 dark:text-gray-100">Letzte Änderungen</h2>
+                    <a href="/verlauf" class="{{cls "link"}}">Ganzer Verlauf</a>
+                </div>
+                <template x-if="!recent.length">
+                    <p class="px-5 py-4 text-sm text-gray-500 dark:text-gray-400">Noch nichts passiert.</p>
+                </template>
+                <ul class="divide-y divide-gray-100 dark:divide-gray-700" x-show="recent.length">
+                    <template x-for="r in recent" :key="r.id">
+                        <li class="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5 py-2.5 text-sm">
+                            <span class="w-32 shrink-0 text-xs text-gray-500 dark:text-gray-400" x-text="when(r.at)"></span>
+                            <span class="min-w-0 flex-1">
+                                <span class="font-medium text-gray-900 dark:text-gray-100" x-text="recentTitle(r)"></span>
+                                <span class="text-gray-600 dark:text-gray-300" x-text="r.message || ''"></span>
+                                <template x-if="r.new_ip">
+                                    <span class="block font-mono text-xs break-all text-gray-500 dark:text-gray-400" x-text="(r.old_ip ? r.old_ip + ' → ' : '') + r.new_ip"></span>
+                                </template>
+                            </span>
+                            <span x-bind:class="resultBadge(r).cls" x-text="resultBadge(r).label"></span>
+                        </li>
+                    </template>
+                </ul>
+            </div>
+        </div>
+    </template>
+</div>
+{{- end}}

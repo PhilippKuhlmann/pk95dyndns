@@ -1,0 +1,92 @@
+{{/* Verlauf: resources/views/modules/dyndns/history.blade.php of PK95 Core. */ -}}
+{{define "content" -}}
+<div x-data="history" data-page="history">
+    <div class="flex flex-wrap w-full items-center justify-between gap-3 px-3 pt-4 pb-1">
+        <div class="flex min-w-0 flex-col">
+            <h1 class="flex flex-wrap items-center gap-3 text-2xl font-CoconPro text-gray-900 dark:text-gray-100">Verlauf</h1>
+            <div class="mt-0.5 text-sm text-gray-500 dark:text-gray-400">Jede Anfrage an einen Anbieter und jede erkannte Änderung der eigenen Adressen.</div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+            <button type="button" class="{{cls "btn-gray"}}" x-on:click="reload()" x-bind:disabled="!!busy.reload">{{icon "refresh" "h-4 w-4"}}Aktualisieren</button>
+            <template x-if="rows.length">
+                <button type="button" class="{{cls "btn-gray"}}" x-on:click="askClear()">{{icon "trash" "h-4 w-4"}}Verlauf löschen</button>
+            </template>
+        </div>
+    </div>
+
+    {{template "loaderror"}}
+
+    <div class="mx-3 mt-2 flex flex-wrap items-center gap-2">
+        <div class="{{cls "chips"}}" role="group" aria-label="Art" data-segments="chips">
+            <template x-for="[k, l] in kindFilters" :key="k">
+                <button type="button" x-on:click="setKind(k)" x-bind:aria-pressed="kind === k ? 'true' : 'false'"
+                    x-bind:class="kind === k ? '{{cls "chip-on"}}' : '{{cls "chip-off"}}'" x-text="l"></button>
+            </template>
+        </div>
+        <select aria-label="Ergebnis" class="{{cls "filter-select"}} w-auto min-w-40 py-1.5 text-sm" x-on:change="result = $event.target.value; reload()">
+            <template x-for="[k, l] in resultFilters" :key="k">
+                <option x-bind:value="k" x-bind:selected="k === result" x-text="l"></option>
+            </template>
+        </select>
+        <template x-if="entries.length">
+            <select aria-label="Eintrag" class="{{cls "filter-select"}} w-auto min-w-48 py-1.5 text-sm" x-on:change="entry = $event.target.value; reload()">
+                <option value="">Alle Einträge</option>
+                <template x-for="e in entries" :key="e.id">
+                    <option x-bind:value="String(e.id)" x-bind:selected="String(e.id) === entry" x-text="e.hostname"></option>
+                </template>
+            </select>
+        </template>
+        <template x-if="filtered()">
+            <button type="button" x-on:click="resetFilters()" class="{{cls "link"}}">Filter zurücksetzen</button>
+        </template>
+    </div>
+
+    <template x-if="loaded && !rows.length && !loadError">
+        <div class="m-3 flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-gray-300 bg-white/50 px-6 py-12 text-center dark:border-gray-700 dark:bg-gray-800/40">
+            {{template "empty-icon"}}
+            <div class="text-sm text-gray-500 dark:text-gray-400" x-text="filtered() ? 'Nichts mit diesem Filter.' : 'Der Verlauf ist leer.'"></div>
+        </div>
+    </template>
+    <template x-if="rows.length">
+        <div>
+            <div class="{{cls "panel-keins"}} relative m-3 overflow-x-auto">
+                <table class="w-full text-left text-sm text-gray-900 dark:text-gray-100" data-history>
+                    <thead class="{{cls "thead"}}">
+                        <tr><th class="px-4 py-3">Zeit</th><th class="px-4 py-3">Was</th><th class="hidden px-4 py-3 md:table-cell">Adresse</th>
+                            <th class="px-4 py-3">Ergebnis</th></tr>
+                    </thead>
+                    <tbody class="{{cls "tbody"}}">
+                        <template x-for="r in rows" :key="r.id">
+                            <tr x-bind:data-history-row="r.kind">
+                                <td class="whitespace-nowrap px-4 py-3 align-top text-xs text-gray-600 dark:text-gray-300" x-text="when(r.at)"></td>
+                                <td class="min-w-44 px-4 py-3 align-top">
+                                    <span class="font-medium" x-text="kindLabel(r)"></span>
+                                    <template x-if="r.hostname"><span class="block font-mono text-xs break-all text-gray-700 dark:text-gray-200" x-text="r.hostname"></span></template>
+                                    <span class="block text-xs text-gray-500 dark:text-gray-400" x-text="meta(r)"></span>
+                                    <template x-if="r.old_ip || r.new_ip">
+                                        <span class="mt-1 block font-mono text-xs break-all text-gray-600 md:hidden dark:text-gray-300" x-text="(r.old_ip ? r.old_ip + ' → ' : '') + (r.new_ip || '')"></span>
+                                    </template>
+                                </td>
+                                <td class="hidden px-4 py-3 align-top font-mono text-xs md:table-cell">
+                                    <template x-if="r.old_ip"><span class="block break-all text-gray-500 dark:text-gray-400" x-text="r.old_ip"></span></template>
+                                    <template x-if="r.new_ip"><span class="block break-all" x-text="(r.old_ip ? '→ ' : '') + r.new_ip"></span></template>
+                                </td>
+                                <td class="max-w-80 px-4 py-3 align-top">
+                                    <span x-bind:class="resultBadge(r).cls" x-bind:data-result="r.result" x-text="resultBadge(r).label"></span>
+                                    <template x-if="r.code"><span class="ml-1 font-mono text-xs text-gray-500 dark:text-gray-400" x-text="r.code"></span></template>
+                                    <template x-if="r.message"><span class="mt-1 block text-xs text-gray-600 dark:text-gray-300" x-text="r.message"></span></template>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+            <template x-if="nextBefore > 0">
+                <div class="m-3 flex justify-center">
+                    <button type="button" class="{{cls "btn-gray"}}" x-on:click="more()" x-bind:disabled="!!busy.more">Ältere laden</button>
+                </div>
+            </template>
+        </div>
+    </template>
+</div>
+{{- end}}

@@ -3,6 +3,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -137,9 +138,24 @@ func (a *API) validBearer(r *http.Request) bool {
 	return match && a.tokenOK && len(token) >= minTokenLen
 }
 
+// trustedKey marks a request that the standalone web interface (internal/ui) has already
+// authenticated with its session. Only code in this process can set it.
+type trustedKey struct{}
+
+// Trusted returns r marked as authenticated by the web interface's session: the API token is
+// not needed and never goes to the browser.
+func Trusted(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), trustedKey{}, true))
+}
+
+func isTrusted(r *http.Request) bool {
+	v, _ := r.Context().Value(trustedKey{}).(bool)
+	return v
+}
+
 func (a *API) auth(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !a.validBearer(r) {
+		if !isTrusted(r) && !a.validBearer(r) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="pk95dyndns"`)
 			writeError(w, http.StatusUnauthorized, "Nicht angemeldet.")
 			return

@@ -1,0 +1,204 @@
+{{/* Einträge: resources/views/modules/dyndns/entries.blade.php of PK95 Core. */ -}}
+{{define "entry-state" -}}
+<span x-bind:class="stateBadge(e).cls" x-bind:data-state="e.state" x-text="stateBadge(e).label"></span>
+<template x-if="e.state === 'blocked' && e.block_reason">
+    <span class="mt-1 block text-xs text-rose-700 dark:text-rose-300" x-bind:data-block-reason="e.block_reason" x-text="BLOCK_REASONS[e.block_reason] || e.block_reason"></span>
+</template>
+<template x-if="(e.state === 'retrying' || e.state === 'blocked') && e.last_error">
+    <span class="mt-1 block text-xs text-gray-600 dark:text-gray-300" x-text="e.last_error"></span>
+</template>
+<template x-if="e.state === 'retrying' && e.next_attempt_at">
+    <span class="mt-1 block text-xs text-gray-500 dark:text-gray-400" x-text="'Nächster Versuch ' + ago(e.next_attempt_at)"></span>
+</template>
+{{- end}}
+
+{{define "content" -}}
+<div x-data="entries" data-page="entries">
+    <div class="flex flex-wrap w-full items-center justify-between gap-3 px-3 pt-4 pb-1">
+        <div class="flex min-w-0 flex-col">
+            <h1 class="flex flex-wrap items-center gap-3 text-2xl font-CoconPro text-gray-900 dark:text-gray-100">Einträge</h1>
+            <div class="mt-0.5 text-sm text-gray-500 dark:text-gray-400">Die DNS-Namen, die PK95 DynDNS aktuell hält. Aktualisiert wird nur, wenn sich die Adresse ändert, und regelmäßig zur Auffrischung.</div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3" x-show="editing === null && accounts.length" x-cloak>
+            <button type="button" class="{{cls "btn"}}" x-on:click="create()">{{icon "plus" "h-4 w-4"}}Eintrag anlegen</button>
+        </div>
+    </div>
+
+    {{template "loaderror"}}
+    <template x-if="loaded && !loadError && !accounts.length">
+        <div class="{{cls "callout"}} m-3" data-no-accounts>
+            <div class="min-w-0 flex-1">
+                <div class="{{cls "callout-head"}}">Noch kein Konto</div>
+                <div class="{{cls "callout-text"}}">Ein Eintrag braucht ein Konto mit den Zugangsdaten des Anbieters.</div>
+            </div>
+            <div class="flex shrink-0 items-center gap-2"><a href="/konten" class="items-center justify-center gap-1.5 rounded-lg font-DINPro-bold shadow-xs transition-colors focus:outline-hidden focus:ring-2 focus:ring-offset-2 dark:focus:ring-offset-gray-800 inline-flex px-3 py-1.5 text-xs bg-cerulean-600 text-white hover:bg-cerulean-700 focus:ring-cerulean-500">Zu den Konten</a></div>
+        </div>
+    </template>
+
+    {{/* the form dialog (x-modal size xl) */}}
+    <div x-on:pk95-close="editing = null">
+        <template x-if="editing !== null">
+            <div class="fixed inset-0 z-[55] flex items-stretch justify-center sm:items-center sm:p-4"
+                x-data="modal({ close: 'cancel' })" x-on:keydown.escape.prevent.stop="requestClose()" x-on:keydown.tab="trap($event)" data-modal>
+                <div class="absolute inset-0 bg-gray-900/60 transition-opacity duration-150 dark:bg-black/70" x-bind:class="shown ? 'opacity-100' : 'opacity-0'"
+                    x-on:click="requestClose()" aria-hidden="true"></div>
+                <div x-ref="panel" role="dialog" aria-modal="true" aria-labelledby="dialog-title"
+                    class="relative flex h-dvh w-full flex-col bg-white shadow-xl transition-opacity duration-150 sm:h-auto sm:max-h-[calc(100dvh-2rem)] sm:rounded-xl sm:border sm:border-gray-200 dark:bg-gray-800 sm:dark:border-gray-700 sm:max-w-3xl"
+                    x-bind:class="shown ? 'opacity-100' : 'opacity-0'">
+                    {{template "modal-head"}}
+                    <form class="flex min-h-0 flex-1 flex-col" x-on:submit.prevent="save()" novalidate>
+                        <div x-ref="body" class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 [&>*:first-child]:mt-0" x-on:input="dirty = true" x-on:change="dirty = true">
+                            <div class="mt-2 grid grid-cols-1 gap-4 md:grid-cols-2">
+                                <div class="flex min-w-0 flex-col">
+                                    <div class="flex min-h-5 items-center justify-between gap-2"><label class="{{cls "label"}}" for="en-host">Hostname<span class="ml-0.5 text-red-500" aria-hidden="true">*</span></label></div>
+                                    <template x-if="suffix() !== ''">
+                                        <div class="mt-1 flex" x-bind:data-hostname-suffix="suffix()">
+                                            <input id="en-host" type="text" x-model="form.hostname" maxlength="253" autocomplete="off" spellcheck="false" placeholder="home"
+                                                class="{{cls "input"}} min-w-0 flex-1 rounded-r-none font-mono" x-bind:class="border('hostname')" x-bind:aria-invalid="err('hostname') ? 'true' : null">
+                                            <span class="inline-flex items-center rounded-r-lg border border-l-0 border-gray-300 bg-gray-50 px-3 font-mono text-sm text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300" x-text="suffix()"></span>
+                                        </div>
+                                    </template>
+                                    <template x-if="suffix() === ''">
+                                        <input id="en-host" type="text" x-model="form.hostname" maxlength="253" autocomplete="off" spellcheck="false" placeholder="home.example.com"
+                                            class="{{cls "input"}} mt-1 w-full font-mono" x-bind:class="border('hostname')" x-bind:aria-invalid="err('hostname') ? 'true' : null">
+                                    </template>
+                                    <span class="{{cls "hilfe"}}" x-text="suffix() !== '' ? 'Nur der Name vor ' + suffix() + '.' : 'Der vollständige Name, z. B. home.example.com.'"></span>
+                                    {{template "err" "'hostname'"}}
+                                </div>
+                                <div class="flex min-w-0 flex-col">
+                                    <div class="flex min-h-5 items-center justify-between gap-2"><label class="{{cls "label"}}" for="en-account">Konto<span class="ml-0.5 text-red-500" aria-hidden="true">*</span></label></div>
+                                    <select id="en-account" class="{{cls "select"}} mt-1" x-bind:class="border('account_id')" x-on:change="accountChanged($event.target.value)">
+                                        <template x-for="a in accounts" :key="a.id">
+                                            <option x-bind:value="String(a.id)" x-bind:selected="String(a.id) === form.account_id" x-bind:disabled="!!(fullAccount(a) && String(a.id) !== form.account_id)" x-text="accountOption(a)"></option>
+                                        </template>
+                                    </select>
+                                    <template x-if="formProvider()"><span class="{{cls "hilfe"}}" x-text="'Anbieter: ' + formProvider().name"></span></template>
+                                    <template x-if="chosenFull()">
+                                        <p class="mt-1 text-xs text-amber-800 dark:text-amber-300" data-account-full x-text="fullText()"></p>
+                                    </template>
+                                    {{template "err" "'account_id'"}}
+                                </div>
+                                <div class="flex min-w-0 flex-col">
+                                    <div class="flex min-h-5 items-center justify-between gap-2"><label class="{{cls "label"}}" for="en-version">Adressen</label></div>
+                                    <select id="en-version" class="{{cls "select"}} mt-1" x-bind:class="border('ip_version')" x-model="form.ip_version" x-on:change="$nextTick(() => loadPreview())">
+                                        <template x-for="v in versions()" :key="v">
+                                            <option x-bind:value="v" x-bind:selected="v === form.ip_version" x-text="IP_VERSIONS[v]"></option>
+                                        </template>
+                                    </select>
+                                    {{template "err" "'ip_version'"}}
+                                </div>
+                                <template x-if="withIpv6()">
+                                    <div class="flex min-w-0 flex-col">
+                                        <div class="flex min-h-5 items-center justify-between gap-2"><label class="{{cls "label"}}" for="en-mode">IPv6-Adresse</label></div>
+                                        <select id="en-mode" class="{{cls "select"}} mt-1" x-bind:class="border('ipv6_mode')" x-model="form.ipv6_mode" x-on:change="$nextTick(() => loadPreview())">
+                                            <template x-for="[v, l] in ipv6Modes" :key="v">
+                                                <option x-bind:value="v" x-bind:selected="v === form.ipv6_mode" x-text="l"></option>
+                                            </template>
+                                        </select>
+                                        {{template "err" "'ipv6_mode'"}}
+                                    </div>
+                                </template>
+                                <template x-if="prefixMode()">
+                                    <div class="flex min-w-0 flex-col md:col-span-2">
+                                        <div class="flex min-h-5 items-center justify-between gap-2"><label class="{{cls "label"}}" for="en-iid">Interface-ID des Geräts<span class="ml-0.5 text-red-500" aria-hidden="true">*</span></label></div>
+                                        <input id="en-iid" type="text" x-model="form.ipv6_iid" x-on:input.debounce.500ms="loadPreview()" autocomplete="off" spellcheck="false" placeholder="::211:32ff:fe12:3456"
+                                            class="{{cls "input"}} mt-1 w-full font-mono" x-bind:class="border('ipv6_iid')">
+                                        <span class="{{cls "hilfe"}}">Die hinteren 64 Bit der IPv6-Adresse des Geräts, z. B. ::211:32ff:fe12:3456. Steht in der FRITZ!Box unter Heimnetz → Netzwerk → Gerät → IPv6-Interface-ID.</span>
+                                        <template x-if="preview">
+                                            <p class="mt-1 text-xs text-gray-600 dark:text-gray-300" data-iid-preview>Mit dem aktuellen Präfix: <span class="font-mono" x-text="preview"></span></p>
+                                        </template>
+                                        <template x-if="preview === ''">
+                                            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400" data-iid-preview>Keine Vorschau: Die Interface-ID ist (noch) ungültig, oder es ist noch kein IPv6-Präfix bekannt.</p>
+                                        </template>
+                                        {{template "err" "'ipv6_iid'"}}
+                                    </div>
+                                </template>
+
+                                {{template "provider-fields" (dict "model" "form.options" "key" "options" "id" "en-opt" "list" "entryFields()")}}
+
+                                <div class="md:col-span-2">
+                                    <label class="mt-1 inline-flex items-start gap-2">
+                                        <input type="checkbox" class="{{cls "checkbox"}}" x-model="form.enabled">
+                                        <span class="text-sm text-gray-700 dark:text-gray-300">Eintrag aktiv<span class="block text-xs text-gray-500 dark:text-gray-400">Ausgeschaltet schickt PK95 DynDNS keine Aktualisierungen für diesen Namen.</span></span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                        {{template "modal-foot"}}
+                    </form>
+                </div>
+            </div>
+        </template>
+    </div>
+
+    <template x-if="accounts.length && !loadError">
+        <div>
+            <div class="mx-3 mt-2 flex flex-wrap items-center gap-2">
+                <div class="{{cls "chips"}}" role="group" aria-label="Status" data-segments="chips">
+                    <template x-for="[k, l] in filters" :key="k">
+                        <button type="button" x-on:click="setState(k)" x-bind:aria-pressed="state === k ? 'true' : 'false'"
+                            x-bind:class="state === k ? '{{cls "chip-on"}}' : '{{cls "chip-off"}}'" x-text="l"></button>
+                    </template>
+                </div>
+                <template x-if="accounts.length > 1">
+                    <select aria-label="Konto" class="{{cls "filter-select"}} w-auto min-w-48 py-1.5 text-sm" x-on:change="setAccount($event.target.value)">
+                        <option value="">Alle Konten</option>
+                        <template x-for="a in accounts" :key="a.id">
+                            <option x-bind:value="String(a.id)" x-bind:selected="String(a.id) === account" x-text="a.name"></option>
+                        </template>
+                    </select>
+                </template>
+            </div>
+
+            <template x-if="!entries.length">
+                <div class="m-3 flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-gray-300 bg-white/50 px-6 py-12 text-center dark:border-gray-700 dark:bg-gray-800/40">
+                    {{template "empty-icon"}}
+                    <div class="text-sm text-gray-500 dark:text-gray-400" x-text="filtered() ? 'Keine Einträge mit diesem Filter.' : 'Noch keine Einträge.'"></div>
+                </div>
+            </template>
+            <template x-if="entries.length">
+                <div class="{{cls "panel-keins"}} relative m-3 overflow-x-auto">
+                    <table class="w-full text-left text-sm text-gray-900 dark:text-gray-100" data-entries>
+                        <thead class="{{cls "thead"}}">
+                            <tr><th class="px-4 py-3">Name</th><th class="hidden px-4 py-3 lg:table-cell">Adresse</th><th class="hidden px-4 py-3 sm:table-cell">Status</th>
+                                <th class="hidden px-4 py-3 md:table-cell">Aktualisiert</th><th class="px-4 py-3"><span class="sr-only">Aktionen</span></th></tr>
+                        </thead>
+                        <tbody class="{{cls "tbody"}}">
+                            <template x-for="e in entries" :key="e.id">
+                                <tr x-bind:data-entry="e.id">
+                                    <td class="min-w-40 px-4 py-3 align-top">
+                                        <button type="button" x-on:click="edit(e.id)" class="text-left font-mono font-medium break-all text-cerulean-700 hover:underline dark:text-cerulean-300" x-text="e.hostname"></button>
+                                        <span class="block text-xs text-gray-500 dark:text-gray-400" x-text="accountName(e) + ' · ' + versionLine(e)"></span>
+                                        <span class="mt-1 block font-mono text-xs break-all text-gray-600 lg:hidden dark:text-gray-300" x-text="targets(e).join(' · ')"></span>
+                                        <div class="mt-2 sm:hidden">{{template "entry-state"}}</div>
+                                    </td>
+                                    <td class="hidden px-4 py-3 align-top font-mono text-xs lg:table-cell">
+                                        <template x-for="t in targets(e)" :key="t"><span class="block break-all" x-text="t"></span></template>
+                                        <template x-if="!targets(e).length"><span class="text-gray-500">–</span></template>
+                                    </td>
+                                    <td class="hidden max-w-72 px-4 py-3 align-top sm:table-cell">{{template "entry-state"}}</td>
+                                    <td class="hidden px-4 py-3 align-top text-xs text-gray-600 md:table-cell dark:text-gray-300" x-bind:data-tip="e.last_update_at ? when(e.last_update_at) : null"
+                                        x-text="e.last_update_at ? ago(e.last_update_at) : 'noch nie'"></td>
+                                    <td class="px-4 py-3 align-top max-sm:w-24">
+                                        <div class="flex flex-wrap justify-end gap-2">
+                                            <template x-if="e.state === 'blocked'">
+                                                <button type="button" class="{{cls "btn-sm-gray"}} whitespace-nowrap" x-on:click="unblock(e)" x-bind:disabled="!!busy['row' + e.id]">Sperre zurücksetzen</button>
+                                            </template>
+                                            <template x-if="e.state !== 'blocked' && e.state !== 'disabled'">
+                                                <button type="button" class="{{cls "sym"}}" data-tip="Jetzt aktualisieren" aria-label="Jetzt aktualisieren" x-on:click="updateNow(e)" x-bind:disabled="!!busy['row' + e.id]">{{icon "refresh" "h-4 w-4"}}</button>
+                                            </template>
+                                            <a class="{{cls "sym-grau"}}" data-tip="Verlauf" aria-label="Verlauf" x-bind:href="'/verlauf?eintrag=' + e.id">{{icon "clock" "h-4 w-4"}}</a>
+                                            <button type="button" class="{{cls "sym"}}" data-tip="Bearbeiten" aria-label="Bearbeiten" x-on:click="edit(e.id)">{{icon "pencil" "h-4 w-4"}}</button>
+                                            <button type="button" class="{{cls "sym-rot"}}" data-tip="Löschen" aria-label="Löschen" x-on:click="askDelete(e)">{{icon "trash" "h-4 w-4"}}</button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </template>
+        </div>
+    </template>
+</div>
+{{- end}}

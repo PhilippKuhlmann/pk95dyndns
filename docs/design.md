@@ -32,7 +32,8 @@ Go, like PK95 DNS and PK95 Proxy: one static binary, AES-GCM from the standard l
 `crypto/cipher`), `net/http` for the API and the providers. Python (as in pk95file) would need the `cryptography`
 package for AES-GCM; pk95file only uses Python because of the Samba bindings, which this app does not need.
 
-Dependencies: `modernc.org/sqlite` (no cgo). Nothing else without need. `go test -race ./...`, `gofmt`, `go vet`.
+Dependencies: `modernc.org/sqlite` (no cgo), `golang.org/x/crypto/bcrypt` for the UI password hash. Nothing else
+without need. `go test -race ./...`, `gofmt`, `go vet`.
 
 ```
 main.go                     env → app.Run
@@ -47,6 +48,7 @@ internal/provider/dyndns2   shared DynDNS2 client + response parser (spDYN, Stra
 internal/scheduler          check loop, per-entry state machine, backoff, forced refresh, per-account serialisation
 internal/events             outbox → POST {PK95_CORE_URL}/api/v1/events, retry up to 1 h
 internal/api                HTTP API (docs/api.md), Bearer auth, /core/*
+internal/ui                 optional web UI: login, session, pages, /ui-api → /api (section 11)
 ```
 
 Processes: `tini` → `pk95dyndns`. Goroutines: HTTP server, scheduler, event sender.
@@ -343,9 +345,22 @@ env:
 Without `PK95_CORE_MODE` the app runs the same scheduler and API, protected by `PK95DYNDNS_TOKEN` (≥ 32 chars).
 Without that token only `/core/health` answers. Notifications only go to the log.
 
-**No own web UI in v1.** A usable UI needs forms for 13 providers with dynamic fields, secret handling, history and
-settings. That is a second front end next to the Core module, not "little effort". `docker-compose.yml` for
-standalone use and testing ships with the API only. A small read-only status page could follow later if wanted.
+**Own web UI (from v1.1, optional).** With `PK95_UI_PASSWORD` or `PK95_UI_PASSWORD_HASH` (bcrypt) set,
+`internal/ui` wraps the API handler; without them `main` serves the API exactly as before, under Core too.
+
+- Design: the UI kit of PK95 Core (`ui-kit/dist`, copied unchanged to `internal/ui/web/ui`, served under `/ui/`)
+  with Alpine.js. The pages mirror Core's DynDNS module (titles, texts, columns, order); `web/app.js` holds the page
+  logic, `web/templates` the Go templates converted from Core's Blade views.
+- Login as in Core: one user (`PK95_UI_USER`, default `admin`), constant-time comparison, 8 failures per IP and per
+  user name in 10 minutes, then 429; 800 ms pause after each failure. Login form CSRF by double submit (cookie
+  `pk95dyndns_login` and field `csrf_token`).
+- Session in memory (lost on restart): cookie `pk95dyndns_session`, HttpOnly, SameSite=Strict, Secure behind HTTPS
+  (TLS or `X-Forwarded-Proto: https`); 12 h idle, 7 days at most, 64 sessions.
+- Data: the pages call `/ui-api/<route>`, which the UI passes in-process to `/api/<route>` marked as trusted
+  (`api.Trusted`, a context value no request can set). Every method other than GET needs the session's CSRF token
+  in `X-CSRF-Token`. The API token never reaches the browser; `/api/` keeps asking for it.
+- Secrets stay write-only: the API only returns `{"set": true}`, the forms send a value only when one is typed.
+- Headers: CSP without inline scripts (`'unsafe-eval'` for Alpine), `frame-ancestors 'none'`, nosniff.
 
 ## 12. Tests
 

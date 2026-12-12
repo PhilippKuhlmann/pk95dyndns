@@ -4,7 +4,7 @@ Hält die DynDNS-Namen des Heimnetzes aktuell: PK95 DynDNS ermittelt die öffent
 IPv6-Adressen des Anschlusses und meldet jede Änderung an den DNS-Anbieter, für alle, die zu Hause etwas über einen
 eigenen Namen erreichbar machen (NAS, VPN, Smart Home).
 
-Teil von PK95 – läuft eigenständig oder unter [PK95 Core](https://github.com/PhilippKuhlmann/pk95core).
+Teil von PK95 – läuft eigenständig oder unter [PK95 Core](https://github.com/PhilippKuhlmann/pk95core). Mehr auf [pk95.de](https://pk95.de/produkte/dyndns/).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">

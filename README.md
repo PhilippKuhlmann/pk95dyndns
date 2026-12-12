@@ -172,6 +172,20 @@ die API bleibt, wie sie ist.
   <img alt="PK95 DynDNS eigenständig: Übersicht mit Anmeldung, Seitenleiste und den erkannten Adressen" src="docs/screenshots/standalone-light.png">
 </picture>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/standalone-entries-dark.png">
+  <img alt="PK95 DynDNS eigenständig: Einträge mit Anbieter, Adressen und Stand" src="docs/screenshots/standalone-entries-light.png">
+</picture>
+
+*Einträge: jeder DNS-Name mit Anbieter, IPv4, IPv6 und Stand, auch mit Fehler und nächstem Versuch.*
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/standalone-history-dark.png">
+  <img alt="PK95 DynDNS eigenständig: Verlauf mit Adresswechseln und Aktualisierungen" src="docs/screenshots/standalone-history-light.png">
+</picture>
+
+*Verlauf: jede erkannte Adressänderung und jede Anfrage an einen Anbieter mit Ergebnis.*
+
 **Erster Start mit `docker run`** (Passwort in `.env`, nicht in der Shell-Historie):
 
 ```bash

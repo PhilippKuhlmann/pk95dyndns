@@ -3,7 +3,8 @@
 # providers. Admin API on port 8470. No capabilities needed (outgoing connections and /proc only).
 
 # The build stage runs on the builder's platform and cross-compiles (faster than Go under QEMU).
-FROM --platform=$BUILDPLATFORM golang:1.26-trixie AS build
+# Pinned patch release (security fixes reach the image only with a new pin).
+FROM --platform=$BUILDPLATFORM golang:1.26.12-trixie AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

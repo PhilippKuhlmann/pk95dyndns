@@ -1,5 +1,5 @@
 // Package ui is the standalone web interface of PK95 DynDNS: the pages of PK95 Core's DynDNS
-// module, built from the PK95 UI kit (web/ui, a copy of ui-kit/dist of PK95 Core v1.38.0).
+// module, built from the PK95 UI kit (web/ui, a copy of ui-kit/dist of PK95 Core v1.38.2).
 //
 // It is on only when a password is set (PK95_UI_PASSWORD or PK95_UI_PASSWORD_HASH); without
 // one the app answers exactly as before. The pages talk to the app's own API under /ui-api/…

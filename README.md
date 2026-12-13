@@ -287,9 +287,9 @@ Aufbau und Entscheidungen: [docs/design.md](docs/design.md), API: [docs/api.md](
 mit echten Konten: [docs/funktionen.md](docs/funktionen.md#abnahme-mit-echten-konten).
 
 Die Oberfläche nutzt das UI-Kit aus PK95 Core: `internal/ui/web/ui/` ist eine unveränderte Kopie von `ui-kit/dist`
-(derzeit v1.38.0), eingebettet per `go:embed`. Aktualisieren:
+(derzeit v1.38.2), eingebettet per `go:embed`. Aktualisieren:
 
 ```bash
 rm -rf internal/ui/web/ui && mkdir internal/ui/web/ui
-git -C ~/code/PK95Core archive v1.38.0 ui-kit/dist | tar -x --strip-components=2 -C internal/ui/web/ui
+git -C ~/code/PK95Core archive v1.38.2 ui-kit/dist | tar -x --strip-components=2 -C internal/ui/web/ui
 ```

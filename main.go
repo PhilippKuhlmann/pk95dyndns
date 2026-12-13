@@ -57,7 +57,8 @@ func run() error {
 	if env.CoreMode {
 		token = env.CoreToken
 	}
-	uiCfg := ui.Config{User: env.UIUser, Password: env.UIPassword, PasswordHash: env.UIPasswordHash, Version: version}
+	uiCfg := ui.Config{User: env.UIUser, Password: env.UIPassword, PasswordHash: env.UIPasswordHash,
+		URL: env.UIURL, Store: st, SessionFile: filepath.Join(env.DataDir, "ui-sessions.json"), Version: version}
 	if len(token) < 32 {
 		msg := "no API token of at least 32 characters: only /core/health answers"
 		if uiCfg.Enabled() {

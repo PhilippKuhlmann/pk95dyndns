@@ -24,6 +24,7 @@ type Env struct {
 	UIUser         string
 	UIPassword     string
 	UIPasswordHash string // bcrypt
+	UIURL          string // https address of the interface (passkeys)
 }
 
 // FromEnv reads the environment.
@@ -40,6 +41,7 @@ func FromEnv() Env {
 		UIUser:         getenv("PK95_UI_USER", "admin"),
 		UIPassword:     os.Getenv("PK95_UI_PASSWORD"),
 		UIPasswordHash: os.Getenv("PK95_UI_PASSWORD_HASH"),
+		UIURL:          os.Getenv("PK95_UI_URL"),
 	}
 	return e
 }

@@ -30,6 +30,13 @@ const (
 // newAPI: the real API with a store in a temp dir, as main builds it.
 func newAPI(t *testing.T) http.Handler {
 	t.Helper()
+	h, _ := newBackend(t)
+	return h
+}
+
+// newBackend: the API and its store (the interface keeps passkeys and sessions there).
+func newBackend(t *testing.T) (http.Handler, *store.Store) {
+	t.Helper()
 	box, _ := secrets.NewBox(bytes.Repeat([]byte{7}, 32))
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"), box)
 	if err != nil {
@@ -41,14 +48,19 @@ func newAPI(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return api.New(api.Deps{Version: "1.1.0-test", Token: apiToken, Store: st, Engine: eng, Detector: det})
+	return api.New(api.Deps{Version: "1.1.0-test", Token: apiToken, Store: st, Engine: eng, Detector: det}), st
 }
 
 func newUI(t *testing.T, c Config) *UI {
 	t.Helper()
+	return newUIOn(t, c, newAPI(t))
+}
+
+func newUIOn(t *testing.T, c Config, next http.Handler) *UI {
+	t.Helper()
 	c.Version = "1.1.0-test"
 	c.Sleep = func(time.Duration) {}
-	u, err := New(c, newAPI(t))
+	u, err := New(c, next)
 	if err != nil {
 		t.Fatal(err)
 	}

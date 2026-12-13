@@ -1,5 +1,5 @@
 // Package ui is the standalone web interface of PK95 DynDNS: the pages of PK95 Core's DynDNS
-// module, built from the PK95 UI kit (web/ui, a copy of ui-kit/dist of PK95 Core v1.35.0).
+// module, built from the PK95 UI kit (web/ui, a copy of ui-kit/dist of PK95 Core v1.38.0).
 //
 // It is on only when a password is set (PK95_UI_PASSWORD or PK95_UI_PASSWORD_HASH); without
 // one the app answers exactly as before. The pages talk to the app's own API under /ui-api/…
@@ -32,6 +32,9 @@ type Config struct {
 	User         string // PK95_UI_USER, default "admin"
 	Password     string // PK95_UI_PASSWORD (plain)
 	PasswordHash string // PK95_UI_PASSWORD_HASH (bcrypt); wins over Password
+	URL          string // PK95_UI_URL, the HTTPS address of the interface: passkeys only with it
+	Store        Store  // passkeys (the app's database); nil: no passkeys
+	SessionFile  string // remembered sessions across restarts (in the data volume); "": memory only
 	Version      string
 
 	Now   func() time.Time
@@ -51,7 +54,11 @@ type UI struct {
 
 	sessions *sessions
 	limiter  *limiter
+	pk       *passkeys
 }
+
+// accountPage: /account with the passkeys, in the user menu (not in the sidebar).
+var accountPage = page{Key: "account", Path: "/account", Label: "Passkeys", Icon: "key"}
 
 // page is one entry of the sidebar; the order is Core's menu (api.ManifestFor).
 type page struct {
@@ -86,7 +93,10 @@ func New(c Config, next http.Handler) (*UI, error) {
 		c.Sleep = time.Sleep
 	}
 	u := &UI{c: c, next: next, mux: http.NewServeMux(), pages: map[string]*template.Template{},
-		sessions: newSessions(c.Now), limiter: newLimiter(c.Now)}
+		sessions: newSessions(c.Now), limiter: newLimiter(c.Now), pk: newPasskeys(c)}
+	if c.SessionFile != "" {
+		u.sessions.persist(c.SessionFile, loginCheck(c))
+	}
 	if err := u.parseTemplates(); err != nil {
 		return nil, err
 	}
@@ -100,7 +110,7 @@ func (u *UI) parseTemplates() error {
 	if err != nil {
 		return err
 	}
-	for _, p := range pageList {
+	for _, p := range append(pageList, accountPage) {
 		t, err := template.Must(base.Clone()).ParseFS(webFS, "web/templates/"+p.Key+".html")
 		if err != nil {
 			return err
@@ -116,6 +126,14 @@ func (u *UI) routes() {
 	m.HandleFunc("GET /login", u.handleLoginPage)
 	m.HandleFunc("POST /login", u.handleLogin)
 	m.HandleFunc("POST /logout", u.handleLogout)
+	m.HandleFunc("GET /login/passkey/options", u.handlePasskeyLoginOptions)
+	m.HandleFunc("POST /login/passkey", u.handlePasskeyLogin)
+	m.HandleFunc("GET /account", u.handlePage(accountPage))
+	m.HandleFunc("GET /account/passkeys", u.handlePasskeyList)
+	m.HandleFunc("GET /account/passkeys/options", u.handlePasskeyRegisterOptions)
+	m.HandleFunc("POST /account/passkeys", u.handlePasskeyRegister)
+	m.HandleFunc("DELETE /account/passkeys/{id}", u.handlePasskeyDelete)
+	m.HandleFunc("POST /account/confirm", u.handleConfirm)
 
 	assets, _ := fs.Sub(webFS, "web/ui")
 	m.Handle("GET /ui/", http.StripPrefix("/ui/", staticFiles(assets)))

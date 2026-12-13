@@ -7,8 +7,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -159,6 +162,7 @@ func (c *clock) add(d time.Duration) {
 type passkeyEnv struct {
 	t     *testing.T
 	u     *UI
+	file  string // the session file
 	st    *store.Store
 	next  http.Handler
 	clock *clock
@@ -167,14 +171,14 @@ type passkeyEnv struct {
 func newPasskeyEnv(t *testing.T, url string) *passkeyEnv {
 	next, st := newBackend(t)
 	c := &clock{now: time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)}
-	e := &passkeyEnv{t: t, st: st, next: next, clock: c}
-	e.u = newUIOn(t, Config{Password: password, URL: url, Store: st, Now: c.Now}, next)
+	e := &passkeyEnv{t: t, st: st, next: next, clock: c, file: filepath.Join(t.TempDir(), "ui-sessions.json")}
+	e.u = newUIOn(t, Config{Password: password, URL: url, Store: st, SessionFile: e.file, Now: c.Now}, next)
 	return e
 }
 
 // restart: a new interface on the same database (a container restart).
 func (e *passkeyEnv) restart(c Config) *UI {
-	c.Store, c.Now = e.st, e.clock.Now
+	c.Store, c.SessionFile, c.Now = e.st, e.file, e.clock.Now
 	if c.URL == "" {
 		c.URL = uiURL
 	}
@@ -185,13 +189,11 @@ func (e *passkeyEnv) restart(c Config) *UI {
 func dumpUI(t *testing.T, st *store.Store) string {
 	t.Helper()
 	var out strings.Builder
-	for _, key := range []string{passkeyStoreKey, sessionStoreKey} {
-		var raw json.RawMessage
-		if _, err := st.GetJSON(key, &raw); err != nil {
-			t.Fatal(err)
-		}
-		out.Write(raw)
+	var raw json.RawMessage
+	if _, err := st.GetJSON(passkeyStoreKey, &raw); err != nil {
+		t.Fatal(err)
 	}
+	out.Write(raw)
 	return out.String()
 }
 
@@ -564,9 +566,74 @@ func TestRememberedSessionsEndWithANewPassword(t *testing.T) {
 		t.Fatalf("remembered session after a password change: %d", res.StatusCode)
 	}
 	// the database holds only hashes: no cookie value
-	raw := dumpUI(t, e.st)
-	if strings.Contains(raw, cookie) {
-		t.Fatal("session cookie in the database")
+	if raw, _ := os.ReadFile(e.file); strings.Contains(string(raw), cookie) {
+		t.Fatal("session cookie in the session file")
+	}
+}
+
+// The nightly update restarts the container: remembered sessions live on in the session file
+// (0600, only the SHA-256 of the cookie), the others end; expired ones leave the file.
+func TestRememberedSessionSurvivesRestart(t *testing.T) {
+	e := newPasskeyEnv(t, "")
+	long := newClient(t, e.u)
+	token := long.loginPage()
+	long.do("POST", "/login", form("csrf_token", token, "username", "admin", "password", password, "remember", "1"))
+	cookie := long.cookies[sessionCookie].Value
+	short := newClient(t, e.u)
+	short.login("admin", password)
+
+	fi, err := os.Stat(e.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("session file mode %v, want 0600", fi.Mode().Perm())
+	}
+	raw, _ := os.ReadFile(e.file)
+	var saved savedSessions
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256([]byte(cookie))
+	if len(saved.Sessions) != 1 || saved.Sessions[0].Hash != hex.EncodeToString(hash[:]) {
+		t.Fatalf("saved sessions: %+v", saved.Sessions)
+	}
+	if strings.Contains(string(raw), cookie) || strings.Contains(string(raw), short.cookies[sessionCookie].Value) || strings.Contains(string(raw), password) {
+		t.Fatal("cookie value or password in the session file")
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(e.file), ".ui-sessions.json.*")); len(left) != 0 {
+		t.Fatalf("temporary files left: %v", left)
+	}
+
+	u2 := e.restart(Config{Password: password})
+	long.h, short.h = u2, u2
+	if res := long.do("GET", "/eintraege", ""); res.StatusCode != 200 {
+		t.Fatalf("remembered session after the restart: %d", res.StatusCode)
+	}
+	if res := short.do("GET", "/eintraege", ""); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("browser session after the restart: %d", res.StatusCode)
+	}
+
+	// after 30 days the next start drops it from the file
+	e.clock.add(rememberFor + time.Hour)
+	e.restart(Config{Password: password})
+	raw, _ = os.ReadFile(e.file)
+	saved = savedSessions{}
+	_ = json.Unmarshal(raw, &saved)
+	if len(saved.Sessions) != 0 {
+		t.Fatalf("expired session still in the file: %+v", saved.Sessions)
+	}
+	// and logging out removes it at once
+	c := newClient(t, u2)
+	token = c.loginPage()
+	c.do("POST", "/login", form("csrf_token", token, "username", "admin", "password", password, "remember", "1"))
+	csrf := find(t, metaToken, text(t, c.do("GET", "/", "")))
+	c.do("POST", "/logout", form("csrf_token", csrf))
+	raw, _ = os.ReadFile(e.file)
+	saved = savedSessions{}
+	_ = json.Unmarshal(raw, &saved)
+	if len(saved.Sessions) != 0 {
+		t.Fatalf("session in the file after logout: %+v", saved.Sessions)
 	}
 }
 

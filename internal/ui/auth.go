@@ -6,9 +6,14 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -169,7 +174,7 @@ type session struct {
 	csrf     string
 	created  time.Time
 	seen     time.Time
-	remember bool // "Angemeldet bleiben": 30 days, kept in the store across restarts
+	remember bool // "Angemeldet bleiben": 30 days, kept in the session file across restarts
 
 	// guarded by sessions.mu
 	confirmed   time.Time             // the password was given (login or /account/confirm)
@@ -178,25 +183,25 @@ type session struct {
 }
 
 // sessions: the map holds the SHA-256 of the cookie value, not the value. Sessions without
-// "Angemeldet bleiben" live in memory only; remembered ones are also kept in the store (hash,
-// user, start), so a restart or an update keeps them signed in.
+// "Angemeldet bleiben" live in memory only and end with a restart; remembered ones are also kept
+// in a file in the data volume (0600, replaced atomically: hash, user, start), so the nightly
+// update restart keeps them signed in.
 type sessions struct {
 	mu    sync.Mutex
 	now   func() time.Time
 	m     map[[32]byte]*session
-	store Store  // nil: memory only
-	login string // what the stored sessions belong to (user and password, see loginCheck)
-	check string // bcrypt of login, written with the stored sessions
+	file  string // "": memory only
+	login string // what the saved sessions belong to (user and password, see loginCheck)
+	check string // bcrypt of login, written with the saved sessions
 }
 
-const sessionStoreKey = "ui:sessions"
-
-type storedSessions struct {
-	Check    string          `json:"check"`
-	Sessions []storedSession `json:"sessions"`
+// savedSessions is the session file: the hash of each cookie, never the cookie itself.
+type savedSessions struct {
+	Check    string         `json:"check"`
+	Sessions []savedSession `json:"sessions"`
 }
 
-type storedSession struct {
+type savedSession struct {
 	Hash    string `json:"hash"` // hex SHA-256 of the cookie value
 	User    string `json:"user"`
 	Created int64  `json:"created"` // Unix seconds
@@ -207,7 +212,7 @@ func newSessions(now func() time.Time) *sessions {
 }
 
 // loginCheck: the login a remembered session belongs to. Another user or password signs all of
-// them out. Only a bcrypt of its SHA-256 is stored, never the password.
+// them out. Only a bcrypt of its SHA-256 is saved, never the password.
 func loginCheck(c Config) string {
 	secret := c.Password
 	if c.PasswordHash != "" {
@@ -217,24 +222,33 @@ func loginCheck(c Config) string {
 	return hex.EncodeToString(h[:])
 }
 
-// restore loads the remembered sessions of the same login; each gets a new CSRF token.
-func (s *sessions) restore(store Store, login string) {
-	s.store, s.login = store, login
-	var st storedSessions
-	if ok, err := store.GetJSON(sessionStoreKey, &st); err != nil || !ok {
-		return
-	}
-	if st.Check == "" || bcrypt.CompareHashAndPassword([]byte(st.Check), []byte(login)) != nil {
-		s.mu.Lock()
-		s.persistLocked() // another password: forget them
-		s.mu.Unlock()
-		return
-	}
-	s.check = st.Check
-	now := s.now()
+// persist loads the remembered sessions of the same login from path (a missing file is no
+// error) and keeps the file current from now on. Each restored session gets a new CSRF token;
+// expired ones and those of another login are dropped from the file.
+func (s *sessions) persist(path, login string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, x := range st.Sessions {
+	s.file, s.login = path, login
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	var saved savedSessions
+	if err == nil {
+		err = json.Unmarshal(b, &saved)
+	}
+	if err != nil {
+		slog.Warn("sessions: unreadable session file, starting without", "error", err)
+		s.saveLocked()
+		return
+	}
+	if saved.Check == "" || bcrypt.CompareHashAndPassword([]byte(saved.Check), []byte(login)) != nil {
+		s.saveLocked() // another user or password: forget them
+		return
+	}
+	s.check = saved.Check
+	now := s.now()
+	for _, x := range saved.Sessions {
 		raw, err := hex.DecodeString(x.Hash)
 		if err != nil || len(raw) != 32 {
 			continue
@@ -244,11 +258,14 @@ func (s *sessions) restore(store Store, login string) {
 			s.m[[32]byte(raw)] = sess
 		}
 	}
+	if len(s.m) != len(saved.Sessions) {
+		s.saveLocked()
+	}
 }
 
-// persistLocked writes the remembered sessions (caller holds mu).
-func (s *sessions) persistLocked() {
-	if s.store == nil {
+// saveLocked writes the remembered sessions (caller holds mu).
+func (s *sessions) saveLocked() {
+	if s.file == "" {
 		return
 	}
 	if s.check == "" {
@@ -258,15 +275,53 @@ func (s *sessions) persistLocked() {
 		}
 		s.check = string(b)
 	}
-	st := storedSessions{Check: s.check, Sessions: []storedSession{}}
+	saved := savedSessions{Check: s.check, Sessions: []savedSession{}}
 	for k, v := range s.m {
 		if v.remember {
-			st.Sessions = append(st.Sessions, storedSession{Hash: hex.EncodeToString(k[:]), User: v.user, Created: v.created.Unix()})
+			saved.Sessions = append(saved.Sessions, savedSession{Hash: hex.EncodeToString(k[:]), User: v.user, Created: v.created.Unix()})
 		}
 	}
-	if err := s.store.SetJSON(sessionStoreKey, st); err != nil {
+	b, _ := json.Marshal(saved)
+	if err := writeFile(s.file, b); err != nil {
 		slog.Warn("sessions: saving failed", "error", err)
 	}
+}
+
+// writeFile replaces path with data, readable only by this process's user (0600; written to a
+// temporary file in the same directory, synced, then renamed over the old one).
+func writeFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// pruneLocked drops expired sessions and reports whether a remembered one was among them.
+func (s *sessions) pruneLocked(now time.Time) (rememberedGone bool) {
+	for k, v := range s.m {
+		if expired(v, now) {
+			delete(s.m, k)
+			rememberedGone = rememberedGone || v.remember
+		}
+	}
+	return rememberedGone
 }
 
 // create starts a session and returns the cookie value; confirmed is the time the password was
@@ -275,11 +330,7 @@ func (s *sessions) create(user string, remember bool, confirmed time.Time) strin
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	for k, v := range s.m {
-		if expired(v, now) {
-			delete(s.m, k)
-		}
-	}
+	changed := s.pruneLocked(now) || remember
 	if len(s.m) >= maxSessions { // drop the longest unused
 		var oldest [32]byte
 		var at time.Time
@@ -288,13 +339,14 @@ func (s *sessions) create(user string, remember bool, confirmed time.Time) strin
 				oldest, at = k, v.seen
 			}
 		}
+		changed = changed || s.m[oldest].remember
 		delete(s.m, oldest)
 	}
 	token := randomToken()
 	s.m[sha256.Sum256([]byte(token))] = &session{user: user, csrf: randomToken(), created: now, seen: now,
 		remember: remember, confirmed: confirmed}
-	if remember {
-		s.persistLocked()
+	if changed {
+		s.saveLocked()
 	}
 	return token
 }
@@ -316,7 +368,7 @@ func (s *sessions) get(r *http.Request) *session {
 	if expired(sess, now) {
 		delete(s.m, key)
 		if sess.remember {
-			s.persistLocked()
+			s.saveLocked()
 		}
 		return nil
 	}
@@ -335,7 +387,7 @@ func (s *sessions) remove(r *http.Request) {
 	if sess, ok := s.m[key]; ok {
 		delete(s.m, key)
 		if sess.remember {
-			s.persistLocked()
+			s.saveLocked()
 		}
 	}
 }

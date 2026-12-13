@@ -33,7 +33,8 @@ type Config struct {
 	Password     string // PK95_UI_PASSWORD (plain)
 	PasswordHash string // PK95_UI_PASSWORD_HASH (bcrypt); wins over Password
 	URL          string // PK95_UI_URL, the HTTPS address of the interface: passkeys only with it
-	Store        Store  // passkeys and remembered sessions (the app's database); nil: memory only
+	Store        Store  // passkeys (the app's database); nil: no passkeys
+	SessionFile  string // remembered sessions across restarts (in the data volume); "": memory only
 	Version      string
 
 	Now   func() time.Time
@@ -93,8 +94,8 @@ func New(c Config, next http.Handler) (*UI, error) {
 	}
 	u := &UI{c: c, next: next, mux: http.NewServeMux(), pages: map[string]*template.Template{},
 		sessions: newSessions(c.Now), limiter: newLimiter(c.Now), pk: newPasskeys(c)}
-	if c.Store != nil {
-		u.sessions.restore(c.Store, loginCheck(c))
+	if c.SessionFile != "" {
+		u.sessions.persist(c.SessionFile, loginCheck(c))
 	}
 	if err := u.parseTemplates(); err != nil {
 		return nil, err

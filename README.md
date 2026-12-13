@@ -168,7 +168,7 @@ Anbieter lassen sich nur setzen, nie anzeigen. Ohne diese Variablen gibt es kein
 die API bleibt, wie sie ist.
 
 Die Anmeldung ist die von PK95 Core: Benutzername, Passwort, **Angemeldet bleiben** (die Sitzung hält dann 30 Tage,
-auch über einen Neustart; sonst endet sie mit dem Browser) und darunter **Mit Passkey anmelden**. Passkeys legst du im
+auch über einen Neustart oder ein Update; sonst endet sie mit dem Browser) und darunter **Mit Passkey anmelden**. Passkeys legst du im
 Benutzermenü unter **Passkeys** (`/account`) an und entfernst sie dort; dafür fragt die Seite zur Sicherheit dein
 Passwort ab, wenn du es nicht in den letzten 15 Minuten eingegeben hast. Passkeys brauchen die HTTPS-Adresse der
 Oberfläche in `PK95_UI_URL` (z. B. `https://dyndns.example.com`); ohne sie bleiben sie aus und die Seite sagt das.
@@ -260,7 +260,7 @@ nötig und erreicht den Browser nie; mit Token bleibt `/api/` für Skripte offen
 |---|---|---|
 | `PK95DYNDNS_LISTEN` | `0.0.0.0:8470` | Adresse und Port der API |
 | `PK95DYNDNS_TOKEN` | – | API-Token ohne Core, mindestens 32 Zeichen |
-| `PK95DYNDNS_DATA_DIR` | `/var/lib/pk95dyndns` | Datenbank und `secret.key` |
+| `PK95DYNDNS_DATA_DIR` | `/var/lib/pk95dyndns` | Datenbank, `secret.key` und gemerkte Anmeldungen (`ui-sessions.json`) |
 | `PK95DYNDNS_SECRET_KEY` | – | Schlüssel für die Zugangsdaten statt `secret.key` (base64, 32 Byte) |
 | `PK95_UI_PASSWORD` | – | Schaltet die eigene Oberfläche ein: Passwort für die Anmeldung |
 | `PK95_UI_PASSWORD_HASH` | – | Statt des Passworts sein bcrypt-Hash (`$2y$…`) |

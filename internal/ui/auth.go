@@ -5,12 +5,15 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/go-webauthn/webauthn/webauthn"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -20,6 +23,7 @@ const (
 
 	sessionIdle = 12 * time.Hour
 	sessionMax  = 7 * 24 * time.Hour
+	rememberFor = 30 * 24 * time.Hour // "Angemeldet bleiben"
 	maxSessions = 64
 
 	// As PK95 Core: failed logins within loginDecay before logins are refused, counted per
@@ -83,12 +87,26 @@ func (u *UI) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u.limiter.clear(keys...)
-	token := u.sessions.create(u.c.User)
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: token, Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteStrictMode, Secure: secure(r)})
+	remember := r.PostForm.Get("remember") == "1"
+	token := u.sessions.create(u.c.User, remember, u.c.Now()) // a password login confirms the password
+	setSessionCookie(w, r, token, remember)
+	clearLoginCookie(w, r)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// setSessionCookie: with "Angemeldet bleiben" for 30 days, otherwise until the browser closes.
+func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, remember bool) {
+	c := &http.Cookie{Name: sessionCookie, Value: token, Path: "/", HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, Secure: secure(r)}
+	if remember {
+		c.MaxAge = int(rememberFor / time.Second)
+	}
+	http.SetCookie(w, c)
+}
+
+func clearLoginCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: loginCookie, Value: "", Path: "/login", MaxAge: -1,
 		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secure(r)})
-	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (u *UI) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -147,26 +165,113 @@ func randomToken() string {
 // ---------------------------------------------------------------- sessions
 
 type session struct {
-	user    string
-	csrf    string
-	created time.Time
-	seen    time.Time
+	user     string
+	csrf     string
+	created  time.Time
+	seen     time.Time
+	remember bool // "Angemeldet bleiben": 30 days, kept in the store across restarts
+
+	// guarded by sessions.mu
+	confirmed   time.Time             // the password was given (login or /account/confirm)
+	challenge   *webauthn.SessionData // the open passkey registration
+	challengeAt time.Time
 }
 
-// sessions live in memory (a restart signs everybody out); the map holds the SHA-256 of the
-// cookie value, not the value.
+// sessions: the map holds the SHA-256 of the cookie value, not the value. Sessions without
+// "Angemeldet bleiben" live in memory only; remembered ones are also kept in the store (hash,
+// user, start), so a restart or an update keeps them signed in.
 type sessions struct {
-	mu  sync.Mutex
-	now func() time.Time
-	m   map[[32]byte]*session
+	mu    sync.Mutex
+	now   func() time.Time
+	m     map[[32]byte]*session
+	store Store  // nil: memory only
+	login string // what the stored sessions belong to (user and password, see loginCheck)
+	check string // bcrypt of login, written with the stored sessions
+}
+
+const sessionStoreKey = "ui:sessions"
+
+type storedSessions struct {
+	Check    string          `json:"check"`
+	Sessions []storedSession `json:"sessions"`
+}
+
+type storedSession struct {
+	Hash    string `json:"hash"` // hex SHA-256 of the cookie value
+	User    string `json:"user"`
+	Created int64  `json:"created"` // Unix seconds
 }
 
 func newSessions(now func() time.Time) *sessions {
 	return &sessions{now: now, m: map[[32]byte]*session{}}
 }
 
-// create starts a session and returns the cookie value.
-func (s *sessions) create(user string) string {
+// loginCheck: the login a remembered session belongs to. Another user or password signs all of
+// them out. Only a bcrypt of its SHA-256 is stored, never the password.
+func loginCheck(c Config) string {
+	secret := c.Password
+	if c.PasswordHash != "" {
+		secret = c.PasswordHash
+	}
+	h := sha256.Sum256([]byte(strings.ToLower(c.User) + "\x00" + secret))
+	return hex.EncodeToString(h[:])
+}
+
+// restore loads the remembered sessions of the same login; each gets a new CSRF token.
+func (s *sessions) restore(store Store, login string) {
+	s.store, s.login = store, login
+	var st storedSessions
+	if ok, err := store.GetJSON(sessionStoreKey, &st); err != nil || !ok {
+		return
+	}
+	if st.Check == "" || bcrypt.CompareHashAndPassword([]byte(st.Check), []byte(login)) != nil {
+		s.mu.Lock()
+		s.persistLocked() // another password: forget them
+		s.mu.Unlock()
+		return
+	}
+	s.check = st.Check
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, x := range st.Sessions {
+		raw, err := hex.DecodeString(x.Hash)
+		if err != nil || len(raw) != 32 {
+			continue
+		}
+		sess := &session{user: x.User, csrf: randomToken(), created: time.Unix(x.Created, 0), seen: now, remember: true}
+		if !expired(sess, now) {
+			s.m[[32]byte(raw)] = sess
+		}
+	}
+}
+
+// persistLocked writes the remembered sessions (caller holds mu).
+func (s *sessions) persistLocked() {
+	if s.store == nil {
+		return
+	}
+	if s.check == "" {
+		b, err := bcrypt.GenerateFromPassword([]byte(s.login), bcrypt.DefaultCost)
+		if err != nil {
+			return
+		}
+		s.check = string(b)
+	}
+	st := storedSessions{Check: s.check, Sessions: []storedSession{}}
+	for k, v := range s.m {
+		if v.remember {
+			st.Sessions = append(st.Sessions, storedSession{Hash: hex.EncodeToString(k[:]), User: v.user, Created: v.created.Unix()})
+		}
+	}
+	if err := s.store.SetJSON(sessionStoreKey, st); err != nil {
+		slog.Warn("sessions: saving failed", "error", err)
+	}
+}
+
+// create starts a session and returns the cookie value; confirmed is the time the password was
+// given (zero for a passkey login).
+func (s *sessions) create(user string, remember bool, confirmed time.Time) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
@@ -186,7 +291,11 @@ func (s *sessions) create(user string) string {
 		delete(s.m, oldest)
 	}
 	token := randomToken()
-	s.m[sha256.Sum256([]byte(token))] = &session{user: user, csrf: randomToken(), created: now, seen: now}
+	s.m[sha256.Sum256([]byte(token))] = &session{user: user, csrf: randomToken(), created: now, seen: now,
+		remember: remember, confirmed: confirmed}
+	if remember {
+		s.persistLocked()
+	}
 	return token
 }
 
@@ -206,6 +315,9 @@ func (s *sessions) get(r *http.Request) *session {
 	now := s.now()
 	if expired(sess, now) {
 		delete(s.m, key)
+		if sess.remember {
+			s.persistLocked()
+		}
 		return nil
 	}
 	sess.seen = now
@@ -213,14 +325,58 @@ func (s *sessions) get(r *http.Request) *session {
 }
 
 func (s *sessions) remove(r *http.Request) {
-	if c, err := r.Cookie(sessionCookie); err == nil {
-		s.mu.Lock()
-		delete(s.m, sha256.Sum256([]byte(c.Value)))
-		s.mu.Unlock()
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return
+	}
+	key := sha256.Sum256([]byte(c.Value))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sess, ok := s.m[key]; ok {
+		delete(s.m, key)
+		if sess.remember {
+			s.persistLocked()
+		}
 	}
 }
 
+func (s *sessions) setConfirmed(sess *session, at time.Time) {
+	s.mu.Lock()
+	sess.confirmed = at
+	s.mu.Unlock()
+}
+
+func (s *sessions) confirmedAt(sess *session) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return sess.confirmed
+}
+
+// setChallenge keeps the passkey registration challenge in the session (a newer one replaces it).
+func (s *sessions) setChallenge(sess *session, data *webauthn.SessionData, at time.Time) {
+	s.mu.Lock()
+	sess.challenge, sess.challengeAt = data, at
+	s.mu.Unlock()
+}
+
+// takeChallenge returns the registration challenge once, if it is not older than 5 minutes.
+func (s *sessions) takeChallenge(sess *session, now time.Time) (webauthn.SessionData, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, at := sess.challenge, sess.challengeAt
+	sess.challenge = nil
+	if c == nil || now.Sub(at) > challengeTTL {
+		return webauthn.SessionData{}, false
+	}
+	return *c, true
+}
+
+// expired: remembered sessions end 30 days after the login, the others after 12 hours unused or
+// 7 days.
 func expired(s *session, now time.Time) bool {
+	if s.remember {
+		return now.Sub(s.created) > rememberFor
+	}
 	return now.Sub(s.seen) > sessionIdle || now.Sub(s.created) > sessionMax
 }
 

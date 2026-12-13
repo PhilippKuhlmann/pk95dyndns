@@ -354,8 +354,26 @@ Without that token only `/core/health` answers. Notifications only go to the log
 - Login as in Core: one user (`PK95_UI_USER`, default `admin`), constant-time comparison, 8 failures per IP and per
   user name in 10 minutes, then 429; 800 ms pause after each failure. Login form CSRF by double submit (cookie
   `pk95dyndns_login` and field `csrf_token`).
-- Session in memory (lost on restart): cookie `pk95dyndns_session`, HttpOnly, SameSite=Strict, Secure behind HTTPS
-  (TLS or `X-Forwarded-Proto: https`); 12 h idle, 7 days at most, 64 sessions.
+- Session: cookie `pk95dyndns_session`, HttpOnly, SameSite=Strict, Secure behind HTTPS (TLS or
+  `X-Forwarded-Proto: https`); 64 sessions. Without "Angemeldet bleiben" (`remember`) it is a browser-session cookie,
+  in memory only, 12 h idle, 7 days at most. With `remember=1` (password or passkey) the cookie has Max-Age 30 days,
+  the session ends 30 days after the login, and it survives restarts: kv `ui:sessions` holds the SHA-256 of each
+  cookie value, the user and the start, plus a bcrypt of SHA-256(user, password setting); another user or password
+  drops them all. A restored session gets a new CSRF token and an unconfirmed password.
+- Passkeys (from v1.2, as in Core v1.38.0, `ui-kit/README.md` → Passkeys), with `github.com/go-webauthn/webauthn`.
+  Only with `PK95_UI_URL` (https, or http://localhost): relying party id = its host, origin = its origin, name
+  "PK95 DynDNS"; without it, over plain HTTP or with an IP address every passkey path answers 404. Discoverable
+  credentials (`residentKey: required`), `userVerification: preferred`, `attestation: none`; the library checks
+  origin, rp id, challenge, signature and the counter, a clone warning is refused. kv `ui:passkeys` holds a random
+  32-byte user handle and per passkey the credential record (id, public key, counter, transports, AAGUID), name
+  (1–60 characters), created_at and last_used_at (Unix seconds). Challenges are single-use and expire after
+  5 minutes: login challenges in memory keyed by the login page's cookie (its CSRF token goes in `X-CSRF-Token`),
+  registration challenges in the session. A failed passkey login counts against the per-IP login limit.
+- `/account` (user menu "Passkeys"): `GET /account/passkeys`, `GET /account/passkeys/options`,
+  `POST /account/passkeys`, `DELETE /account/passkeys/{id}`, `POST /account/confirm`. All need the session (401)
+  and its CSRF token (403). Adding and removing need the password given in the last 15 minutes (a password login or
+  `/account/confirm` counts, a passkey login does not), otherwise 423; `/account/confirm` shares the login limit.
+  Keys, challenges and credentials are never logged.
 - Data: the pages call `/ui-api/<route>`, which the UI passes in-process to `/api/<route>` marked as trusted
   (`api.Trusted`, a context value no request can set). Every method other than GET needs the session's CSRF token
   in `X-CSRF-Token`. The API token never reaches the browser; `/api/` keeps asking for it.

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"pk95dyndns/internal/fritzbox"
 	"pk95dyndns/internal/netx"
@@ -153,5 +154,19 @@ func TestConfirm(t *testing.T) {
 	cfg = Config{Services: []string{a, down}}
 	if _, answered := d.Confirm(ctx, cfg, "ipv4", "203.0.113.10", serviceID(a)); answered {
 		t.Error("no second source, but answered")
+	}
+}
+
+// A source's time is measured for every answer, not only for failures.
+func TestSourceTime(t *testing.T) {
+	d := detector(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(30 * time.Millisecond)
+		fmt.Fprint(w, "203.0.113.10")
+	}))
+	t.Cleanup(srv.Close)
+	res := d.IPv4(ctx, Config{Sources: []string{"http"}, Services: []string{srv.URL}}, true)
+	if len(res.Sources) != 1 || res.Sources[0].Code != "ok" || res.Sources[0].MS < 30 {
+		t.Fatalf("sources %+v", res.Sources)
 	}
 }

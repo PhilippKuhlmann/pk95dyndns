@@ -653,8 +653,14 @@ func TestLoginPageOffersPasskeys(t *testing.T) {
 	if strings.Contains(field, "webauthn") {
 		t.Errorf("user name field offers passkeys: %s", field)
 	}
+	if strings.Contains(body, "data-demo-login") || strings.Contains(body, "pk95-demo-2026") {
+		t.Error("demo login hint outside demo mode")
+	}
 	c.login("admin", password)
 	page := text(t, c.do("GET", "/account", ""))
+	if strings.Contains(page, "data-demo-banner") {
+		t.Error("demo banner outside demo mode")
+	}
 	for _, want := range []string{`href="/account"`, `x-data="pk95Passkeys"`, "Passkey hinzufügen", "Zur Sicherheit: aktuelles Passwort"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("/account without %q", want)

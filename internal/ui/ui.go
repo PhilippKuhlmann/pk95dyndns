@@ -1,5 +1,5 @@
 // Package ui is the standalone web interface of PK95 DynDNS: the pages of PK95 Core's DynDNS
-// module, built from the PK95 UI kit (web/ui, a copy of ui-kit/dist of PK95 Core v1.38.3).
+// module, built from the PK95 UI kit (web/ui, a copy of ui-kit/dist of PK95 Core v1.39.0).
 //
 // It is on only when a password is set (PK95_UI_PASSWORD or PK95_UI_PASSWORD_HASH); without
 // one the app answers exactly as before. The pages talk to the app's own API under /ui-api/…
@@ -35,6 +35,7 @@ type Config struct {
 	URL          string // PK95_UI_URL, the HTTPS address of the interface: passkeys only with it
 	Store        Store  // passkeys (the app's database); nil: no passkeys
 	SessionFile  string // remembered sessions across restarts (in the data volume); "": memory only
+	Demo         bool   // demo mode (PK95_DEMO): login hint, banner, passkeys locked
 	Version      string
 
 	Now   func() time.Time
@@ -194,6 +195,7 @@ type pageData struct {
 	Initials string
 	CSRF     string
 	Version  string
+	Demo     bool
 }
 
 func (u *UI) handlePage(p page) http.HandlerFunc {
@@ -205,6 +207,7 @@ func (u *UI) handlePage(p page) http.HandlerFunc {
 		}
 		u.render(w, u.pages[p.Key], http.StatusOK, pageData{
 			Page: p, Pages: pageList, User: s.user, Initials: initials(s.user), CSRF: s.csrf, Version: u.c.Version,
+			Demo: u.c.Demo,
 		})
 	}
 }

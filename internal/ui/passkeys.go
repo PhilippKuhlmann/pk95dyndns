@@ -44,6 +44,7 @@ const (
 	msgConfirmFirst    = "Bitte bestätige zuerst dein Passwort."
 	msgPasswordWrong   = "Das Passwort ist falsch."
 	msgBadRequest      = "Ungültige Anfrage."
+	msgDemo            = "In der Demo nicht möglich."
 )
 
 // Store keeps the passkeys and the remembered sessions in the app's database (store.Store, in
@@ -204,6 +205,10 @@ func loginKey(r *http.Request) ([32]byte, bool) {
 
 // GET /login/passkey/options
 func (u *UI) handlePasskeyLoginOptions(w http.ResponseWriter, r *http.Request) {
+	if u.c.Demo {
+		writeJSON(w, http.StatusForbidden, msgDemo)
+		return
+	}
 	if !u.pk.on() {
 		writeJSON(w, http.StatusNotFound, msgNoPasskeys)
 		return
@@ -224,6 +229,10 @@ func (u *UI) handlePasskeyLoginOptions(w http.ResponseWriter, r *http.Request) {
 
 // POST /login/passkey {credential, remember}
 func (u *UI) handlePasskeyLogin(w http.ResponseWriter, r *http.Request) {
+	if u.c.Demo {
+		writeJSON(w, http.StatusForbidden, msgDemo)
+		return
+	}
 	if !u.pk.on() {
 		writeJSON(w, http.StatusNotFound, msgNoPasskeys)
 		return
@@ -327,6 +336,10 @@ func (u *UI) passkeySession(w http.ResponseWriter, r *http.Request, confirm bool
 	if s == nil {
 		return nil
 	}
+	if u.c.Demo { // demo mode: no passkeys, adding and removing refused
+		writeJSON(w, http.StatusForbidden, msgDemo)
+		return nil
+	}
 	if !u.pk.on() {
 		writeJSON(w, http.StatusNotFound, msgNoPasskeys)
 		return nil
@@ -353,6 +366,12 @@ func passkeyJSON(k storedPasskey) passkeyOut {
 
 // GET /account/passkeys
 func (u *UI) handlePasskeyList(w http.ResponseWriter, r *http.Request) {
+	if u.c.Demo { // demo mode: the list shows none
+		if u.accountSession(w, r) != nil {
+			writeData(w, http.StatusOK, []passkeyOut{})
+		}
+		return
+	}
 	if u.passkeySession(w, r, false) == nil {
 		return
 	}

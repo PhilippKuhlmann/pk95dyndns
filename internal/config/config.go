@@ -25,6 +25,10 @@ type Env struct {
 	UIPassword     string
 	UIPasswordHash string // bcrypt
 	UIURL          string // https address of the interface (passkeys)
+
+	// Demo mode (PK95_DEMO): sample data in a temporary directory, no outgoing connections.
+	// Ignored under Core.
+	Demo bool
 }
 
 // FromEnv reads the environment.
@@ -42,8 +46,18 @@ func FromEnv() Env {
 		UIPassword:     os.Getenv("PK95_UI_PASSWORD"),
 		UIPasswordHash: os.Getenv("PK95_UI_PASSWORD_HASH"),
 		UIURL:          os.Getenv("PK95_UI_URL"),
+		Demo:           truthy(os.Getenv("PK95_DEMO")),
 	}
 	return e
+}
+
+// truthy: 1, true, yes or on.
+func truthy(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 func getenv(k, def string) string {

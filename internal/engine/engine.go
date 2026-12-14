@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net"
+	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
@@ -97,6 +98,7 @@ type Engine struct {
 	now       func() time.Time
 	sleep     func(context.Context, time.Duration)
 	resolver  func(ctx context.Context, network, host string) ([]netip.Addr, error)
+	fritzHTTP *http.Client
 
 	// AccountSpacing is the pause between two requests of one account (tests set 0).
 	AccountSpacing time.Duration
@@ -126,13 +128,14 @@ type Options struct {
 	Now       func() time.Time
 	Sleep     func(context.Context, time.Duration)
 	Resolver  func(ctx context.Context, network, host string) ([]netip.Addr, error)
+	FritzHTTP *http.Client // the FRITZ!Box client's HTTP (demo mode); nil = its own
 }
 
 // New creates an engine and loads the persisted IP state and the account secrets into the redactor.
 func New(o Options) (*Engine, error) {
 	e := &Engine{
 		st: o.Store, providers: provider.ByID(o.Providers), client: o.Client, det: o.Detector, ev: o.Events,
-		red: o.Redactor, now: o.Now, sleep: o.Sleep, resolver: o.Resolver,
+		red: o.Redactor, now: o.Now, sleep: o.Sleep, resolver: o.Resolver, fritzHTTP: o.FritzHTTP,
 		AccountSpacing: accountSpacing, dnsMismatch: map[int64]int{}, wake: make(chan struct{}, 1),
 	}
 	if e.now == nil {
@@ -283,7 +286,11 @@ func (e *Engine) interval() time.Duration {
 // FritzClient returns a FRITZ!Box client from the settings (password from the store).
 func (e *Engine) FritzClient(s config.Settings) *fritzbox.Client {
 	pw, _ := e.st.GetSecret("fritzbox_password")
-	return fritzbox.New(s.FritzBox.URL, s.FritzBox.Mode, s.FritzBox.Username, pw)
+	c := fritzbox.New(s.FritzBox.URL, s.FritzBox.Mode, s.FritzBox.Username, pw)
+	if e.fritzHTTP != nil {
+		c.HTTP = e.fritzHTTP
+	}
+	return c
 }
 
 func (e *Engine) detectConfigs(s config.Settings) (v4, v6 ipdetect.Config) {

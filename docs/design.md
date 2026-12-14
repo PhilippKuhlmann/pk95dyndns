@@ -384,6 +384,29 @@ Without that token only `/core/health` answers. Notifications only go to the log
 - Secrets stay write-only: the API only returns `{"set": true}`, the forms send a value only when one is typed.
 - Headers: CSP without inline scripts (`'unsafe-eval'` for Alpine), `frame-ancestors 'none'`, nosniff.
 
+**Demo mode (from v1.3, `PK95_DEMO=1`, as in Core v1.39.0, `ui-kit/README.md` → Demo mode).** Ignored under
+Core. `main.setup` then builds the same engine, API and interface against fakes (`internal/demo`); nothing leaves
+the process:
+
+- Data: a temporary directory (`os.MkdirTemp`, removed on exit) holds a fresh database, `secret.key`, the session
+  file and fake `/proc/net/if_inet6` and `ipv6_route`; the data volume is never created or touched. `demo.Seed`
+  writes the accounts, entries, settings, IP state and history of Core's `DyndnsDemo.php` (public IPv4
+  198.51.100.24, LAN prefix 2001:db8:4711:10::/64). The history (87 events) is embedded as `history.json`: generated
+  once with Core's generator (Mt19937, crc32 "dyndns.history") and checked against Core's own output; times are
+  relative to the start. `netx.AllowDocumentation` lets the documentation ranges pass.
+- Fakes: `demo.Internet` is the HTTP transport of the detector's IPv4/IPv6 clients and of the FRITZ!Box client
+  (engine option `FritzHTTP`): the IP services answer with the demo's address, the FRITZ!Box with its WAN address and
+  delegated /48. `demo.Providers` wraps every provider (same info and fields; an update answers `good`, a test as
+  the real provider would), `demo.Resolver` answers the DNS check with the last published addresses.
+- Guard: `demo.Guard` refuses every other connection and counts it: the providers' HTTP client,
+  `http.DefaultTransport` and `net.DefaultResolver`. Core events (`events.Sender`) exist only under Core.
+- Interface: login `demo` / `pk95-demo-2026` (no `PK95_UI_PASSWORD` needed), the kit's `PK95:DEMO` blocks (login
+  hint, banner on every page; left out otherwise). Passkeys are locked: the list is empty, everything else answers
+  403 `{"error": "In der Demo nicht möglich."}`. The login limit stays on.
+- Test (`main_test.go`): starts the app in demo mode, logs in, opens every page, detects, tests an account and the
+  FRITZ!Box, updates a name by hand and runs a check; then no connection attempt was counted, the data volume does
+  not exist and the temporary directory is gone after closing.
+
 ## 12. Tests
 
 - **Providers:** each adapter against an `httptest.Server` that records the request (method, path, query, auth

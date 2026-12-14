@@ -50,6 +50,7 @@ const tagline = "Hält DynDNS-Einträge (IPv4 und IPv6) bei spDYN, Cloudflare, I
 
 type loginData struct {
 	CSRF, Username, Error, Version, Tagline string
+	Demo                                    bool
 }
 
 func (u *UI) handleLoginPage(w http.ResponseWriter, r *http.Request) {
@@ -65,7 +66,8 @@ func (u *UI) renderLogin(w http.ResponseWriter, r *http.Request, status int, use
 	token := randomToken()
 	http.SetCookie(w, &http.Cookie{Name: loginCookie, Value: token, Path: "/login", MaxAge: 3600,
 		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secure(r)})
-	u.render(w, u.login, status, loginData{CSRF: token, Username: username, Error: msg, Version: u.c.Version, Tagline: tagline})
+	u.render(w, u.login, status, loginData{CSRF: token, Username: username, Error: msg, Version: u.c.Version, Tagline: tagline,
+		Demo: u.c.Demo})
 }
 
 func (u *UI) handleLogin(w http.ResponseWriter, r *http.Request) {

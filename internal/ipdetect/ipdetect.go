@@ -290,10 +290,10 @@ func fritzCode(err error) string {
 }
 
 // fetch asks one HTTP service. The body must be a single address, or Cloudflare's trace format.
-func (d *Detector) fetch(ctx context.Context, client *http.Client, svc, family string) SourceResult {
-	r := SourceResult{ID: serviceID(svc)}
+func (d *Detector) fetch(ctx context.Context, client *http.Client, svc, family string) (r SourceResult) {
+	r = SourceResult{ID: serviceID(svc)}
 	start := time.Now()
-	defer func() { r.MS = time.Since(start).Milliseconds() }()
+	defer func() { r.MS = time.Since(start).Milliseconds() }() // named result: also for the returned r
 	ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, svc, nil)

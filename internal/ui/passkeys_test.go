@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -641,11 +642,16 @@ func TestLoginPageOffersPasskeys(t *testing.T) {
 	e := newPasskeyEnv(t, uiURL)
 	c := newClient(t, e.u)
 	body := text(t, c.do("GET", "/login", ""))
-	for _, want := range []string{`name="remember" value="1"`, "Angemeldet bleiben", `autocomplete="username webauthn"`,
+	for _, want := range []string{`name="remember" value="1"`, "Angemeldet bleiben", `autocomplete="username"`,
 		`x-data="pk95PasskeyLogin"`, "Mit Passkey anmelden", ">oder<"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("login page without %q", want)
 		}
+	}
+	// the passkey only below the form (Core v1.38.3): no suggestion in the user name field
+	field := find(t, regexp.MustCompile(`(<input[^>]*id="username"[^>]*>)`), body)
+	if strings.Contains(field, "webauthn") {
+		t.Errorf("user name field offers passkeys: %s", field)
 	}
 	c.login("admin", password)
 	page := text(t, c.do("GET", "/account", ""))

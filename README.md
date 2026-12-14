@@ -211,7 +211,7 @@ Sie gelten nur für genau diese Adresse.
 echo "PK95_UI_PASSWORD=$(openssl rand -base64 18)" > .env
 docker run -d --name pk95-dyndns --restart unless-stopped --network host --env-file .env \
   -e PK95DYNDNS_LISTEN=0.0.0.0:8470 -e TZ=Europe/Berlin \
-  -v pk95dyndns_data:/var/lib/pk95dyndns ghcr.io/philippkuhlmann/pk95-dyndns:1.2.0
+  -v pk95dyndns_data:/var/lib/pk95dyndns ghcr.io/philippkuhlmann/pk95-dyndns:1.2.1
 cat .env
 ```
 
@@ -222,7 +222,7 @@ Danach `http://<Host>:8470` öffnen und mit `admin` und dem Passwort aus `.env` 
 ```yaml
 services:
   dyndns:
-    image: ghcr.io/philippkuhlmann/pk95-dyndns:1.2.0
+    image: ghcr.io/philippkuhlmann/pk95-dyndns:1.2.1
     container_name: pk95-dyndns
     restart: unless-stopped
     network_mode: host
@@ -287,9 +287,9 @@ Aufbau und Entscheidungen: [docs/design.md](docs/design.md), API: [docs/api.md](
 mit echten Konten: [docs/funktionen.md](docs/funktionen.md#abnahme-mit-echten-konten).
 
 Die Oberfläche nutzt das UI-Kit aus PK95 Core: `internal/ui/web/ui/` ist eine unveränderte Kopie von `ui-kit/dist`
-(derzeit v1.38.2), eingebettet per `go:embed`. Aktualisieren:
+(derzeit v1.38.3), eingebettet per `go:embed`. Aktualisieren:
 
 ```bash
 rm -rf internal/ui/web/ui && mkdir internal/ui/web/ui
-git -C ~/code/PK95Core archive v1.38.2 ui-kit/dist | tar -x --strip-components=2 -C internal/ui/web/ui
+git -C ~/code/PK95Core archive v1.38.3 ui-kit/dist | tar -x --strip-components=2 -C internal/ui/web/ui
 ```

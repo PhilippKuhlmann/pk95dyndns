@@ -362,10 +362,12 @@ Without that token only `/core/health` answers. Notifications only go to the log
   SHA-256 of each cookie value, never the value, the user and the start, plus a bcrypt of SHA-256(user, password
   setting); another user or password drops them all. Expired sessions leave the file on the next start and on every
   change. A restored session gets a new CSRF token and an unconfirmed password.
-- Passkeys (from v1.2, as in Core v1.38.2, `ui-kit/README.md` → Passkeys), with `github.com/go-webauthn/webauthn`.
+- Passkeys (from v1.2, as in Core v1.38.3, `ui-kit/README.md` → Passkeys), with `github.com/go-webauthn/webauthn`.
   Only with `PK95_UI_URL` (https, or http://localhost): relying party id = its host, origin = its origin, name
   "PK95 DynDNS"; without it, over plain HTTP or with an IP address every passkey path answers 404. Discoverable
-  credentials (`residentKey: required`), `userVerification: preferred`, `attestation: none`; the library checks
+  credentials (`residentKey: required`), `userVerification: preferred`, `attestation: none`. Offered only through
+  the button below the login form: the user name field has `autocomplete="username"` without `webauthn`, so the
+  browser suggests no passkey there (no conditional UI, Core v1.38.3). The library checks
   origin, rp id, challenge, signature and the counter, a clone warning is refused. kv `ui:passkeys` holds a random
   32-byte user handle and per passkey the credential record (id, public key, counter, transports, AAGUID), name
   (1–60 characters), created_at and last_used_at (Unix seconds). Challenges are single-use and expire after

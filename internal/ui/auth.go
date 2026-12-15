@@ -10,7 +10,6 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -82,7 +81,7 @@ func (u *UI) handleLogin(w http.ResponseWriter, r *http.Request) {
 		u.renderLogin(w, r, http.StatusForbidden, username, msgExpired)
 		return
 	}
-	keys := []string{"ip:" + clientIP(r), "user:" + strings.ToLower(username)}
+	keys := u.loginKeys(r, username)
 	if u.limiter.blocked(keys...) {
 		u.renderLogin(w, r, http.StatusTooManyRequests, username, msgTooMany)
 		return
@@ -152,15 +151,6 @@ func equal(got, want string) bool {
 // secure: the cookies get the Secure flag behind HTTPS (directly or through a proxy).
 func secure(r *http.Request) bool {
 	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
-}
-
-// clientIP is the peer address; X-Forwarded-For is not trusted (anyone can set it).
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 func randomToken() string {

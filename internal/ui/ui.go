@@ -1,5 +1,5 @@
 // Package ui is the standalone web interface of PK95 DynDNS: the pages of PK95 Core's DynDNS
-// module, built from the PK95 UI kit (web/ui, a copy of ui-kit/dist of PK95 Core v1.40.1).
+// module, built from the PK95 UI kit (web/ui, a copy of ui-kit/dist of PK95 Core v1.41.0).
 //
 // It is on only when a password is set (PK95_UI_PASSWORD or PK95_UI_PASSWORD_HASH); without
 // one the app answers exactly as before. The pages talk to the app's own API under /ui-api/…
@@ -15,6 +15,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 	"unicode"
@@ -38,6 +39,10 @@ type Config struct {
 	SessionFile  string // remembered sessions across restarts (in the data volume); "": memory only
 	Demo         bool   // demo mode (PK95_DEMO): login hint, banner, passkeys locked; main adds demo.ReadOnly
 	Version      string
+
+	// TrustedProxies (PK95_TRUSTED_PROXIES): peers whose X-Forwarded-For names the visitor, for
+	// the login limit; empty: the header is ignored
+	TrustedProxies []netip.Prefix
 
 	Now   func() time.Time
 	Sleep func(time.Duration) // the pause after a failed login; tests pass a no-op

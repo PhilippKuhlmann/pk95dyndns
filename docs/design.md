@@ -352,7 +352,11 @@ Without that token only `/core/health` answers. Notifications only go to the log
   with Alpine.js. The pages mirror Core's DynDNS module (titles, texts, columns, order); `web/app.js` holds the page
   logic, `web/templates` the Go templates converted from Core's Blade views.
 - Login as in Core: one user (`PK95_UI_USER`, default `admin`), constant-time comparison, 8 failures per IP and per
-  user name in 10 minutes, then 429; 800 ms pause after each failure. Login form CSRF by double submit (cookie
+  user name in 10 minutes, then 429; 800 ms pause after each failure. Behind a reverse proxy (from v1.5,
+  `PK95_TRUSTED_PROXIES`, IPs or CIDRs, not under Core): if the peer is in the list, the address is the rightmost
+  one in `X-Forwarded-For` that is not in it; no header or an invalid entry: the peer. Then only the address counts,
+  not the user name (there is one user, so one visitor could lock out all), and IPv6 counts by /64. Without the
+  variable the header is ignored. Login form CSRF by double submit (cookie
   `pk95dyndns_login` and field `csrf_token`).
 - Session: cookie `pk95dyndns_session`, HttpOnly, SameSite=Strict, Secure behind HTTPS (TLS or
   `X-Forwarded-Proto: https`); 64 sessions. Without "Angemeldet bleiben" (`remember`) it is a browser-session cookie,

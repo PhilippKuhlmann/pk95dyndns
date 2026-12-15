@@ -242,7 +242,7 @@ func (u *UI) handlePasskeyLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, msgExpired)
 		return
 	}
-	ipKey := "ip:" + clientIP(r)
+	ipKey := u.ipKey(r)
 	if u.limiter.blocked(ipKey) {
 		writeJSON(w, http.StatusTooManyRequests, msgTooMany)
 		return
@@ -529,7 +529,7 @@ func (u *UI) handleConfirm(w http.ResponseWriter, r *http.Request) {
 	if s == nil {
 		return
 	}
-	keys := []string{"ip:" + clientIP(r), "user:" + strings.ToLower(u.c.User)}
+	keys := u.loginKeys(r, u.c.User)
 	if u.limiter.blocked(keys...) {
 		writeJSON(w, http.StatusTooManyRequests, msgTooMany)
 		return

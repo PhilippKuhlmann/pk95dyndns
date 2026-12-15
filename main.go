@@ -96,6 +96,9 @@ func setup(env config.Env) (*app, error) {
 	}
 	uiCfg := ui.Config{User: env.UIUser, Password: env.UIPassword, PasswordHash: env.UIPasswordHash,
 		URL: env.UIURL, Store: a.st, SessionFile: filepath.Join(dataDir, "ui-sessions.json"), Version: version}
+	if !env.CoreMode {
+		uiCfg.TrustedProxies = env.TrustedProxies
+	}
 
 	ua := "PK95-DynDNS/" + version + " (+https://github.com/philippkuhlmann/pk95dyndns)"
 	det := ipdetect.New(ua)

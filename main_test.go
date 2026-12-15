@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"pk95dyndns/internal/config"
@@ -440,5 +441,51 @@ func TestDemoIgnoredUnderCore(t *testing.T) {
 	a.handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"history_days":30`) {
 		t.Fatalf("settings under Core: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// PK95_TRUSTED_PROXIES reaches the login limit: one visitor behind the proxy locks out only
+// themselves. Under Core the variable changes nothing.
+func TestTrustedProxiesSetup(t *testing.T) {
+	t.Setenv("PK95_TRUSTED_PROXIES", "192.0.2.10")
+	t.Setenv("PK95_UI_PASSWORD", "example-password")
+	for _, core := range []bool{false, true} {
+		env := config.FromEnv()
+		env.DataDir, env.CoreMode, env.CoreToken = t.TempDir(), core, strings.Repeat("x", 32)
+		a, err := setup(env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer a.close()
+		login := func(password, visitor string) int {
+			send := func(r *http.Request) *http.Response {
+				r.RemoteAddr = "192.0.2.10:50000"
+				r.Header.Set("X-Forwarded-For", visitor)
+				rec := httptest.NewRecorder()
+				a.handler.ServeHTTP(rec, r)
+				return rec.Result()
+			}
+			cookie := send(httptest.NewRequest("GET", "/login", nil)).Cookies()[0]
+			r := httptest.NewRequest("POST", "/login", strings.NewReader(url.Values{
+				"csrf_token": {cookie.Value}, "username": {"admin"}, "password": {password}}.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r.AddCookie(cookie)
+			return send(r).StatusCode
+		}
+		var wg sync.WaitGroup // at once: every failure waits 800 ms
+		for range 8 {
+			wg.Go(func() { login("falsch", "203.0.113.7") })
+		}
+		wg.Wait()
+		if got := login("example-password", "203.0.113.7"); got != http.StatusTooManyRequests {
+			t.Errorf("core %v, the visitor with 8 failures: %d", core, got)
+		}
+		want := http.StatusSeeOther
+		if core {
+			want = http.StatusTooManyRequests // as before: all share the proxy's address
+		}
+		if got := login("example-password", "203.0.113.8"); got != want {
+			t.Errorf("core %v, another visitor: %d, want %d", core, got, want)
+		}
 	}
 }

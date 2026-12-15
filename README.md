@@ -211,7 +211,7 @@ Sie gelten nur für genau diese Adresse.
 echo "PK95_UI_PASSWORD=$(openssl rand -base64 18)" > .env
 docker run -d --name pk95-dyndns --restart unless-stopped --network host --env-file .env \
   -e PK95DYNDNS_LISTEN=0.0.0.0:8470 -e TZ=Europe/Berlin \
-  -v pk95dyndns_data:/var/lib/pk95dyndns ghcr.io/philippkuhlmann/pk95-dyndns:1.4.0
+  -v pk95dyndns_data:/var/lib/pk95dyndns ghcr.io/philippkuhlmann/pk95-dyndns:1.5.0
 cat .env
 ```
 
@@ -222,7 +222,7 @@ Danach `http://<Host>:8470` öffnen und mit `admin` und dem Passwort aus `.env` 
 ```yaml
 services:
   dyndns:
-    image: ghcr.io/philippkuhlmann/pk95-dyndns:1.4.0
+    image: ghcr.io/philippkuhlmann/pk95-dyndns:1.5.0
     container_name: pk95-dyndns
     restart: unless-stopped
     network_mode: host
@@ -259,7 +259,7 @@ nötig und erreicht den Browser nie; mit Token bleibt `/api/` für Skripte offen
 Zum Ausprobieren ohne Router, Anbieter und Zugangsdaten:
 
 ```bash
-docker run --rm -p 8470:8470 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-dyndns:1.4.0
+docker run --rm -p 8470:8470 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-dyndns:1.5.0
 ```
 
 Dann `http://localhost:8470` öffnen und mit Benutzer `demo`, Passwort `pk95-demo-2026` anmelden (die
@@ -294,6 +294,7 @@ Einrichtung vor 47 Tagen, alle Zeiten relativ zum Start.
 | `PK95_UI_PASSWORD_HASH` | – | Statt des Passworts sein bcrypt-Hash (`$2y$…`) |
 | `PK95_UI_USER` | `admin` | Benutzername für die Anmeldung |
 | `PK95_UI_URL` | – | HTTPS-Adresse der Oberfläche, z. B. `https://dyndns.example.com`; schaltet Passkeys ein |
+| `PK95_TRUSTED_PROXIES` | – | Reverse-Proxys vor der Oberfläche, deren `X-Forwarded-For` als Besucheradresse gilt: IPs oder CIDRs mit Komma, z. B. `192.0.2.10`. Ohne Angabe sperren Fehlversuche bei der Anmeldung hinter einem Proxy alle Besucher |
 | `PK95_DEMO` | – | `1` (oder `true`, `yes`, `on`): Demo-Modus mit Beispieldaten, nur lesend, ohne Verbindungen nach außen (siehe [Demo](#demo)) |
 | `TZ` | – | Zeitzone für das Protokoll |
 
@@ -316,9 +317,9 @@ Aufbau und Entscheidungen: [docs/design.md](docs/design.md), API: [docs/api.md](
 mit echten Konten: [docs/funktionen.md](docs/funktionen.md#abnahme-mit-echten-konten).
 
 Die Oberfläche nutzt das UI-Kit aus PK95 Core: `internal/ui/web/ui/` ist eine unveränderte Kopie von `ui-kit/dist`
-(derzeit v1.40.1), eingebettet per `go:embed`. Aktualisieren:
+(derzeit v1.41.0), eingebettet per `go:embed`. Aktualisieren:
 
 ```bash
 rm -rf internal/ui/web/ui && mkdir internal/ui/web/ui
-git -C ~/code/PK95Core archive v1.40.1 ui-kit/dist | tar -x --strip-components=2 -C internal/ui/web/ui
+git -C ~/code/PK95Core archive v1.41.0 ui-kit/dist | tar -x --strip-components=2 -C internal/ui/web/ui
 ```

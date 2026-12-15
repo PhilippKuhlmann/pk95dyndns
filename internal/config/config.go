@@ -3,9 +3,12 @@ package config
 
 import (
 	"fmt"
+	"log/slog"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
+	"unicode"
 
 	"pk95dyndns/internal/netx"
 )
@@ -23,8 +26,9 @@ type Env struct {
 	// The standalone web interface (internal/ui): on only with a password.
 	UIUser         string
 	UIPassword     string
-	UIPasswordHash string // bcrypt
-	UIURL          string // https address of the interface (passkeys)
+	UIPasswordHash string         // bcrypt
+	UIURL          string         // https address of the interface (passkeys)
+	TrustedProxies []netip.Prefix // reverse proxies whose X-Forwarded-For counts (login limit)
 
 	// Demo mode (PK95_DEMO): sample data in a temporary directory, no outgoing connections.
 	// Ignored under Core.
@@ -46,9 +50,32 @@ func FromEnv() Env {
 		UIPassword:     os.Getenv("PK95_UI_PASSWORD"),
 		UIPasswordHash: os.Getenv("PK95_UI_PASSWORD_HASH"),
 		UIURL:          os.Getenv("PK95_UI_URL"),
+		TrustedProxies: parseProxies(os.Getenv("PK95_TRUSTED_PROXIES")),
 		Demo:           truthy(os.Getenv("PK95_DEMO")),
 	}
 	return e
+}
+
+// parseProxies reads PK95_TRUSTED_PROXIES: IPs or CIDRs separated by commas (or spaces). An
+// invalid entry is logged and ignored.
+func parseProxies(v string) []netip.Prefix {
+	var out []netip.Prefix
+	for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		p, err := netip.ParsePrefix(f)
+		if err != nil {
+			a, err := netip.ParseAddr(f)
+			if err != nil || a.Zone() != "" {
+				slog.Warn("PK95_TRUSTED_PROXIES: not an IP address or CIDR, ignored", "entry", f)
+				continue
+			}
+			p = netip.PrefixFrom(a, a.BitLen())
+		}
+		if p.Addr().Is4In6() && p.Bits() >= 96 { // ::ffff:192.0.2.10 is 192.0.2.10
+			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+		}
+		out = append(out, p.Masked())
+	}
+	return out
 }
 
 // truthy: 1, true, yes or on.

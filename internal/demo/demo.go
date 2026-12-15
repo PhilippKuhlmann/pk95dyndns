@@ -3,7 +3,7 @@
 // against fakes: an in-process "internet" that answers the IP services and the FRITZ!Box with the
 // demo's addresses, /proc files for the network interface, providers that answer without a
 // request and a DNS that knows the published addresses. Every other outgoing connection is
-// refused by the Guard. The data are the ones of Core's demo (app/Demo/Apps/DyndnsDemo.php).
+// refused by the Guard, and every request that would change data by ReadOnly. The data are the ones of Core's demo (app/Demo/Apps/DyndnsDemo.php).
 package demo
 
 import (

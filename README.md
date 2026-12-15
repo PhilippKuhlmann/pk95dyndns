@@ -211,7 +211,7 @@ Sie gelten nur für genau diese Adresse.
 echo "PK95_UI_PASSWORD=$(openssl rand -base64 18)" > .env
 docker run -d --name pk95-dyndns --restart unless-stopped --network host --env-file .env \
   -e PK95DYNDNS_LISTEN=0.0.0.0:8470 -e TZ=Europe/Berlin \
-  -v pk95dyndns_data:/var/lib/pk95dyndns ghcr.io/philippkuhlmann/pk95-dyndns:1.3.0
+  -v pk95dyndns_data:/var/lib/pk95dyndns ghcr.io/philippkuhlmann/pk95-dyndns:1.4.0
 cat .env
 ```
 
@@ -222,7 +222,7 @@ Danach `http://<Host>:8470` öffnen und mit `admin` und dem Passwort aus `.env` 
 ```yaml
 services:
   dyndns:
-    image: ghcr.io/philippkuhlmann/pk95-dyndns:1.3.0
+    image: ghcr.io/philippkuhlmann/pk95-dyndns:1.4.0
     container_name: pk95-dyndns
     restart: unless-stopped
     network_mode: host
@@ -259,7 +259,7 @@ nötig und erreicht den Browser nie; mit Token bleibt `/api/` für Skripte offen
 Zum Ausprobieren ohne Router, Anbieter und Zugangsdaten:
 
 ```bash
-docker run --rm -p 8470:8470 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-dyndns:1.3.0
+docker run --rm -p 8470:8470 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-dyndns:1.4.0
 ```
 
 Dann `http://localhost:8470` öffnen und mit Benutzer `demo`, Passwort `pk95-demo-2026` anmelden (die
@@ -267,13 +267,14 @@ Anmeldeseite zeigt beides). Die Demo zeigt das Büro der Muster GmbH wie die Dem
 `198.51.100.24`, IPv6 aus `2001:db8:4711::/48`, Namen bei Cloudflare, deSEC und DuckDNS und den Verlauf seit der
 Einrichtung vor 47 Tagen, alle Zeiten relativ zum Start.
 
-- **Nichts ist echt, nichts geht nach außen.** Oberfläche, API und Prüfungen laufen wie sonst, aber gegen
-  Nachbildungen: IP-Dienste und FRITZ!Box antworten in der App, „Jetzt aktualisieren“ und „Zugangsdaten testen“
-  fragen keinen Anbieter, DNS-Prüfungen bleiben in der App. Jede andere Verbindung nach außen wird verweigert.
-- **Bei jedem Start frisch**, in einem temporären Verzeichnis, nie im Datenvolume. Änderungen sind erlaubt; ein
-  Neustart setzt alles zurück.
-- **Gesperrt:** Passkeys (die Liste ist leer, Anlegen antwortet „In der Demo nicht möglich.“). Die Sperre nach
-  Fehlversuchen bei der Anmeldung bleibt an.
+- **Nur lesen.** Ansehen, filtern, blättern und Formulare öffnen geht wie sonst; Anlegen, Speichern, Löschen,
+  „Jetzt aktualisieren“ und Passkeys antworten „In der Demo nicht möglich.“. Besucher ändern nichts, auch nicht
+  über die API. Erlaubt sind nur An- und Abmelden und die Tests, die nichts speichern: „Adressen jetzt ermitteln“,
+  Zugangsdaten eines Kontos und die FRITZ!Box testen. Die Sperre nach Fehlversuchen bei der Anmeldung bleibt an.
+- **Nichts ist echt, nichts geht nach außen.** Oberfläche, API und Prüfungen laufen gegen Nachbildungen:
+  IP-Dienste, FRITZ!Box und Anbieter antworten in der App, DNS-Prüfungen bleiben in der App. Jede andere
+  Verbindung nach außen wird verweigert.
+- **Bei jedem Start frisch**, in einem temporären Verzeichnis, nie im Datenvolume.
 - Unter PK95 Core hat `PK95_DEMO` keine Wirkung.
 
 <picture>
@@ -293,7 +294,7 @@ Einrichtung vor 47 Tagen, alle Zeiten relativ zum Start.
 | `PK95_UI_PASSWORD_HASH` | – | Statt des Passworts sein bcrypt-Hash (`$2y$…`) |
 | `PK95_UI_USER` | `admin` | Benutzername für die Anmeldung |
 | `PK95_UI_URL` | – | HTTPS-Adresse der Oberfläche, z. B. `https://dyndns.example.com`; schaltet Passkeys ein |
-| `PK95_DEMO` | – | `1` (oder `true`, `yes`, `on`): Demo-Modus mit Beispieldaten, ohne Verbindungen nach außen (siehe [Demo](#demo)) |
+| `PK95_DEMO` | – | `1` (oder `true`, `yes`, `on`): Demo-Modus mit Beispieldaten, nur lesend, ohne Verbindungen nach außen (siehe [Demo](#demo)) |
 | `TZ` | – | Zeitzone für das Protokoll |
 
 Unter Core setzt Core selbst `PK95_CORE_MODE`, `PK95_CORE_URL` und `PK95_CORE_TOKEN`; dann gilt der Core-Token und
@@ -315,9 +316,9 @@ Aufbau und Entscheidungen: [docs/design.md](docs/design.md), API: [docs/api.md](
 mit echten Konten: [docs/funktionen.md](docs/funktionen.md#abnahme-mit-echten-konten).
 
 Die Oberfläche nutzt das UI-Kit aus PK95 Core: `internal/ui/web/ui/` ist eine unveränderte Kopie von `ui-kit/dist`
-(derzeit v1.39.0), eingebettet per `go:embed`. Aktualisieren:
+(derzeit v1.40.1), eingebettet per `go:embed`. Aktualisieren:
 
 ```bash
 rm -rf internal/ui/web/ui && mkdir internal/ui/web/ui
-git -C ~/code/PK95Core archive v1.39.0 ui-kit/dist | tar -x --strip-components=2 -C internal/ui/web/ui
+git -C ~/code/PK95Core archive v1.40.1 ui-kit/dist | tar -x --strip-components=2 -C internal/ui/web/ui
 ```

@@ -384,7 +384,7 @@ Without that token only `/core/health` answers. Notifications only go to the log
 - Secrets stay write-only: the API only returns `{"set": true}`, the forms send a value only when one is typed.
 - Headers: CSP without inline scripts (`'unsafe-eval'` for Alpine), `frame-ancestors 'none'`, nosniff.
 
-**Demo mode (from v1.3, `PK95_DEMO=1`, as in Core v1.39.0, `ui-kit/README.md` → Demo mode).** Ignored under
+**Demo mode (from v1.3, `PK95_DEMO=1`, read-only from v1.4, as in Core, `ui-kit/README.md` → Demo mode).** Ignored under
 Core. `main.setup` then builds the same engine, API and interface against fakes (`internal/demo`); nothing leaves
 the process:
 
@@ -401,11 +401,17 @@ the process:
 - Guard: `demo.Guard` refuses every other connection and counts it: the providers' HTTP client,
   `http.DefaultTransport` and `net.DefaultResolver`. Core events (`events.Sender`) exist only under Core.
 - Interface: login `demo` / `pk95-demo-2026` (no `PK95_UI_PASSWORD` needed), the kit's `PK95:DEMO` blocks (login
-  hint, banner on every page; left out otherwise). Passkeys are locked: the list is empty, everything else answers
-  403 `{"error": "In der Demo nicht möglich."}`. The login limit stays on.
-- Test (`main_test.go`): starts the app in demo mode, logs in, opens every page, detects, tests an account and the
-  FRITZ!Box, updates a name by hand and runs a check; then no connection attempt was counted, the data volume does
-  not exist and the temporary directory is gone after closing.
+  hint, banner on every page; left out otherwise). The passkey list is empty. The login limit stays on.
+- Read-only (from v1.4): `demo.ReadOnly` sits in front of the whole app (interface and API) and answers every request
+  other than GET and HEAD with 403 `{"error": "In der Demo nicht möglich."}`, unless it is in `demo.AllowedWrites`:
+  login, logout, account test, FRITZ!Box test and `ip/detect`, which store nothing. Deny by default: a new route is
+  refused until it is listed there with its reason. "Jetzt aktualisieren" is refused, it would save the entry and
+  add to the history everyone sees. A GET must never change data.
+- Tests (`main_test.go`): one starts the app in demo mode, logs in, opens every page, detects, tests an account and
+  the FRITZ!Box and lets the scheduler update and check; then no connection attempt was counted, the data volume does
+  not exist and the temporary directory is gone after closing. One walks the route table (`internal/routes` records
+  every registered pattern) and expects the 403 for every write that is not allowed, one calls the allowed ones and
+  every GET; both compare a dump of the whole database before and after.
 
 ## 12. Tests
 

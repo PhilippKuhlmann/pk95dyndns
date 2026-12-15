@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -14,7 +17,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"pk95dyndns/internal/config"
 	"pk95dyndns/internal/demo"
@@ -22,8 +24,8 @@ import (
 )
 
 // The demo mode as a visitor uses it: log in with the shown login, open every page, ask the
-// API what the pages ask, detect the addresses, test an account and the FRITZ!Box, update a
-// name by hand and let the scheduler run a check. Nothing may leave the app (the guard counts
+// API what the pages ask, detect the addresses, test an account and the FRITZ!Box and let the
+// scheduler update a name and run a check. Nothing may leave the app (the guard counts
 // every connection attempt) and nothing may land in the data volume.
 func TestDemoModeStaysInside(t *testing.T) {
 	defaultTransport := http.DefaultTransport
@@ -42,42 +44,9 @@ func TestDemoModeStaysInside(t *testing.T) {
 	done := make(chan struct{})
 	go func() { a.eng.Run(ctx); close(done) }()
 
-	srv := httptest.NewServer(a.handler)
-	defer srv.Close()
-	jar, _ := cookiejar.New(nil)
-	// the test's own browser: its own transport (http.DefaultTransport now refuses)
-	c := &http.Client{Jar: jar, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
-	do := func(method, path, body, csrf string) (int, string) {
-		t.Helper()
-		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
-		if csrf != "" {
-			req.Header.Set("X-CSRF-Token", csrf)
-		}
-		if strings.HasPrefix(body, "csrf_token=") {
-			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		} else if body != "" {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		res, err := c.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer res.Body.Close()
-		b, _ := io.ReadAll(res.Body)
-		return res.StatusCode, string(b)
-	}
-
-	// the login page shows the demo login; the shown login works
-	status, page := do("GET", "/login", "", "")
-	if status != 200 || !strings.Contains(page, "data-demo-login") || !strings.Contains(page, demo.Password) {
-		t.Fatalf("login page: %d, demo hint missing", status)
-	}
-	token := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindStringSubmatch(page)[1]
-	form := url.Values{"csrf_token": {token}, "username": {demo.User}, "password": {demo.Password}}.Encode()
-	if status, _ := do("POST", "/login", form, ""); status != http.StatusSeeOther {
-		t.Fatalf("demo login: %d", status)
+	do, page := visit(t, a)
+	if !strings.Contains(page, "data-demo-login") || !strings.Contains(page, demo.Password) {
+		t.Fatal("login page: demo hint missing")
 	}
 
 	// every page with the banner
@@ -149,19 +118,23 @@ func TestDemoModeStaysInside(t *testing.T) {
 	if status, body := do("GET", "/ui-api/interfaces?iid=::1", "", csrf); status != 200 || !strings.Contains(body, demo.IPv6) {
 		t.Fatalf("interfaces: %d %s", status, body)
 	}
-	// "Jetzt aktualisieren" writes an update to the history, nothing more
-	if status, body := do("POST", "/ui-api/entries/1/update", "", csrf); status != http.StatusAccepted {
+	// "Jetzt aktualisieren" is refused: it would add to the history everyone sees
+	if status, body := do("POST", "/ui-api/entries/1/update", "", csrf); status != http.StatusForbidden || !strings.Contains(body, demo.Refused) {
 		t.Fatalf("update: %d %s", status, body)
 	}
-	for deadline := time.Now().Add(10 * time.Second); ; {
-		getJSON("/history?limit=200", &hist)
-		if len(hist.Items) == 88 && hist.Items[0].Kind == "update" && hist.Items[0].Result == "ok" && hist.Items[0].Trigger == "manual" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no manual update in the history: %d items, newest %+v", len(hist.Items), hist.Items[0])
-		}
-		time.Sleep(100 * time.Millisecond)
+	// an update by the scheduler (no visitor can cause one) goes to the fake provider
+	en, err := a.st.Entry(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	en.ForceUpdate, en.NextAttemptAt = true, 0
+	if err := a.st.SaveEntry(en); err != nil {
+		t.Fatal(err)
+	}
+	a.eng.Check(ctx, true)
+	getJSON("/history?limit=200", &hist)
+	if len(hist.Items) != 88 || hist.Items[0].Kind != "update" || hist.Items[0].Result != "ok" {
+		t.Fatalf("no update in the history: %d items, newest %+v", len(hist.Items), hist.Items[0])
 	}
 	// a full check of the scheduler: same addresses, nothing to do
 	a.eng.Check(ctx, true)
@@ -208,6 +181,243 @@ func TestDemoModeStaysInside(t *testing.T) {
 	}
 }
 
+// doFunc sends a request as the visitor's browser; csrf: the session's token, "" for none.
+type doFunc func(method, path, body, csrf string) (int, string)
+
+// visit logs in with the demo login and returns the visitor's browser and the login page.
+func visit(t *testing.T, a *app) (doFunc, string) {
+	t.Helper()
+	srv := httptest.NewServer(a.handler)
+	t.Cleanup(srv.Close)
+	jar, _ := cookiejar.New(nil)
+	// the test's own browser: its own transport (http.DefaultTransport now refuses)
+	c := &http.Client{Jar: jar, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	do := func(method, path, body, csrf string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		if csrf != "" {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		if strings.HasPrefix(body, "csrf_token=") {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		} else if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		res, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+
+	status, page := do("GET", "/login", "", "")
+	if status != 200 {
+		t.Fatalf("login page: %d", status)
+	}
+	token := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindStringSubmatch(page)[1]
+	form := url.Values{"csrf_token": {token}, "username": {demo.User}, "password": {demo.Password}}.Encode()
+	if status, _ := do("POST", "/login", form, ""); status != http.StatusSeeOther {
+		t.Fatalf("demo login: %d", status)
+	}
+	return do, page
+}
+
+// csrfOf reads the session's CSRF token from a page.
+func csrfOf(t *testing.T, do doFunc) string {
+	t.Helper()
+	_, body := do("GET", "/", "", "")
+	m := regexp.MustCompile(`<meta name="csrf-token" content="([^"]+)"`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatal("no CSRF token: not logged in")
+	}
+	return m[1]
+}
+
+// startDemo builds the app in demo mode, without the scheduler: nothing but requests changes data.
+func startDemo(t *testing.T) *app {
+	t.Helper()
+	defaultTransport, defaultResolver := http.DefaultTransport, net.DefaultResolver
+	a, err := setup(config.Env{Listen: "127.0.0.1:0", DataDir: filepath.Join(t.TempDir(), "volume"), Demo: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		a.close()
+		http.DefaultTransport, net.DefaultResolver = defaultTransport, defaultResolver
+		netx.AllowDocumentation = false
+	})
+	return a
+}
+
+// dump returns the content of every table of the demo's database.
+func dump(t *testing.T, a *app) string {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(a.tmp, "pk95dyndns.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	query := func(q string) (out [][]any) {
+		rows, err := db.Query(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		cols, _ := rows.Columns()
+		for rows.Next() {
+			row, ptr := make([]any, len(cols)), make([]any, len(cols))
+			for i := range row {
+				ptr[i] = &row[i]
+			}
+			if err := rows.Scan(ptr...); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, row)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	var b strings.Builder
+	tables := query(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`)
+	for _, table := range tables {
+		fmt.Fprintf(&b, "%v\n", table[0])
+		for _, row := range query(fmt.Sprintf(`SELECT * FROM "%v"`, table[0])) {
+			fmt.Fprintf(&b, "  %q\n", row)
+		}
+	}
+	if !strings.Contains(b.String(), "home.muster.example") {
+		t.Fatal("dump without the demo's data")
+	}
+	return b.String()
+}
+
+// requests turns a pattern of the route table into requests ("METHOD /path"), an API route also
+// as the interface calls it (/ui-api/). A pattern without a method takes every method.
+func requests(pattern string) (out []string) {
+	method, path, ok := strings.Cut(pattern, " ")
+	methods := []string{method}
+	if !ok {
+		path, methods = pattern, []string{"GET", "POST", "PUT", "PATCH", "DELETE"}
+	}
+	path = strings.ReplaceAll(regexp.MustCompile(`\{[a-z]+\}`).ReplaceAllString(path, "1"), "{$}", "")
+	for _, m := range methods {
+		out = append(out, m+" "+path)
+		if rest, ok := strings.CutPrefix(path, "/api/"); ok {
+			out = append(out, m+" /ui-api/"+rest)
+		}
+	}
+	return out
+}
+
+// The demo is read-only: every route of the app that is not a GET and not on the allow-list
+// answers 403 and changes nothing. A new route is in the table and thus in this test.
+func TestDemoRefusesEveryWrite(t *testing.T) {
+	a := startDemo(t)
+	do, _ := visit(t, a)
+	csrf := csrfOf(t, do)
+	allowed := map[string]bool{}
+	for _, p := range demo.AllowedWrites {
+		for _, r := range requests(p) {
+			allowed[r] = true
+		}
+	}
+	before := dump(t, a)
+	refused := map[string]bool{}
+	for _, pattern := range a.routes {
+		for _, r := range requests(pattern) {
+			method, path, _ := strings.Cut(r, " ")
+			if method == "GET" || allowed[r] {
+				continue
+			}
+			status, body := do(method, path, "{}", csrf)
+			if status != http.StatusForbidden || strings.TrimSpace(body) != `{"error":"In der Demo nicht möglich."}` {
+				t.Errorf("%s: %d %s", r, status, body)
+			}
+			refused[r] = true
+		}
+	}
+	// the walk saw the routes that matter
+	for _, r := range []string{"POST /ui-api/accounts", "PUT /ui-api/accounts/1", "DELETE /ui-api/accounts/1", "POST /ui-api/entries",
+		"PUT /ui-api/entries/1", "DELETE /ui-api/entries/1", "POST /ui-api/entries/1/update", "POST /ui-api/entries/1/reset",
+		"DELETE /ui-api/history", "PUT /ui-api/settings", "PUT /api/settings", "POST /core/backup/prepare", "POST /account/passkeys"} {
+		if !refused[r] {
+			t.Errorf("%s not tested", r)
+		}
+	}
+	// no way around the allow-list
+	for _, path := range []string{"/ui-api/entries/1%2Freset/test", "/ui-api/accounts/1%2Ftest", "/ui-api/accounts/1/test/../../../entries/1/reset", "/ui-api/new"} {
+		if status, body := do("POST", path, "", csrf); status != http.StatusForbidden || !strings.Contains(body, demo.Refused) {
+			t.Errorf("POST %s: %d %s", path, status, body)
+		}
+	}
+	if after := dump(t, a); after != before {
+		t.Errorf("data changed:\n%s\n---\n%s", before, after)
+	}
+}
+
+// What the demo allows works and changes nothing: the allow-listed requests and every GET.
+func TestDemoAllowedRoutes(t *testing.T) {
+	a := startDemo(t)
+	do, _ := visit(t, a) // POST /login
+	csrf := csrfOf(t, do)
+	before := dump(t, a)
+
+	known := map[string]bool{}
+	for _, pattern := range a.routes {
+		for _, r := range requests(pattern) {
+			known[r] = true
+			method, path, _ := strings.Cut(r, " ")
+			if method != "GET" {
+				continue
+			}
+			status, body := do("GET", path, "", csrf)
+			if status >= 500 || (strings.HasPrefix(path, "/ui-api/") && path != "/ui-api/" && status != 200) {
+				t.Errorf("%s: %d %s", r, status, body)
+			}
+		}
+	}
+
+	want := map[string]string{ // pattern → part of the answer
+		"POST /login":                         "",
+		"POST /ui-api/accounts/{id}/test":     "1 Zone sichtbar",
+		"POST /ui-api/settings/fritzbox/test": `"ok":true`,
+		"POST /ui-api/ip/detect":              demo.IPv4,
+		"POST /logout":                        "",
+	}
+	for _, pattern := range demo.AllowedWrites {
+		part, ok := want[pattern]
+		if !ok {
+			t.Errorf("%s is allowed but not tested here", pattern)
+			continue
+		}
+		r := requests(pattern)[0]
+		if !known[r] {
+			t.Errorf("%s is allowed but no route of the app", pattern)
+		}
+		if method, path, _ := strings.Cut(r, " "); part != "" {
+			if status, body := do(method, path, "", csrf); status != 200 || !strings.Contains(body, part) {
+				t.Errorf("%s: %d %s", pattern, status, body)
+			}
+		}
+	}
+	if after := dump(t, a); after != before {
+		t.Errorf("data changed:\n%s\n---\n%s", before, after)
+	}
+
+	if status, _ := do("POST", "/logout", "csrf_token="+url.QueryEscape(csrf), csrf); status != http.StatusSeeOther {
+		t.Errorf("logout: %d", status)
+	}
+	if status, _ := do("GET", "/ui-api/status", "", ""); status != http.StatusUnauthorized {
+		t.Errorf("after the logout: %d", status)
+	}
+}
+
 // Under Core PK95_DEMO changes nothing: the real data directory, no demo login.
 func TestDemoIgnoredUnderCore(t *testing.T) {
 	dir := t.TempDir()
@@ -221,5 +431,14 @@ func TestDemoIgnoredUnderCore(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "pk95dyndns.db")); err != nil {
 		t.Fatalf("database not in the data directory: %v", err)
+	}
+	// and writing works
+	req := httptest.NewRequest("PUT", "/api/settings", strings.NewReader(`{"history_days":30}`))
+	req.Header.Set("Authorization", "Bearer "+strings.Repeat("x", 32))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	a.handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"history_days":30`) {
+		t.Fatalf("settings under Core: %d %s", rec.Code, rec.Body)
 	}
 }

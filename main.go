@@ -32,6 +32,7 @@ var version = "1.0.0"
 type app struct {
 	env     config.Env
 	handler http.Handler
+	routes  []string // the patterns of all routes (API and interface)
 	eng     *engine.Engine
 	sender  *events.Sender // Core events; nil standalone
 	st      *store.Store
@@ -133,15 +134,19 @@ func setup(env config.Env) (*app, error) {
 	if a.eng, err = engine.New(opts); err != nil {
 		return fail(err)
 	}
-	a.handler = api.New(api.Deps{Version: version, CoreMode: env.CoreMode, Token: token, Store: a.st, Engine: a.eng, Detector: det})
+	core := api.New(api.Deps{Version: version, CoreMode: env.CoreMode, Token: token, Store: a.st, Engine: a.eng, Detector: det})
+	a.handler, a.routes = core, core.Routes()
 	// the standalone web interface: only with a password (PK95_UI_PASSWORD or PK95_UI_PASSWORD_HASH)
 	if uiCfg.Enabled() {
 		web, err := ui.New(uiCfg, a.handler)
 		if err != nil {
 			return fail(err)
 		}
-		a.handler = web
+		a.handler, a.routes = web, append(a.routes, web.Routes()...)
 		slog.Info("web interface on", "user", uiCfg.User)
+	}
+	if on {
+		a.handler = demo.ReadOnly(a.handler) // in front of everything: visitors change nothing
 	}
 	return a, nil
 }

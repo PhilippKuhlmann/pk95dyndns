@@ -1,5 +1,5 @@
 // Package ui is the standalone web interface of PK95 DynDNS: the pages of PK95 Core's DynDNS
-// module, built from the PK95 UI kit (web/ui, a copy of ui-kit/dist of PK95 Core v1.39.0).
+// module, built from the PK95 UI kit (web/ui, a copy of ui-kit/dist of PK95 Core v1.40.1).
 //
 // It is on only when a password is set (PK95_UI_PASSWORD or PK95_UI_PASSWORD_HASH); without
 // one the app answers exactly as before. The pages talk to the app's own API under /ui-api/…
@@ -22,6 +22,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"pk95dyndns/internal/api"
+	"pk95dyndns/internal/routes"
 )
 
 //go:embed web
@@ -35,7 +36,7 @@ type Config struct {
 	URL          string // PK95_UI_URL, the HTTPS address of the interface: passkeys only with it
 	Store        Store  // passkeys (the app's database); nil: no passkeys
 	SessionFile  string // remembered sessions across restarts (in the data volume); "": memory only
-	Demo         bool   // demo mode (PK95_DEMO): login hint, banner, passkeys locked
+	Demo         bool   // demo mode (PK95_DEMO): login hint, banner, passkeys locked; main adds demo.ReadOnly
 	Version      string
 
 	Now   func() time.Time
@@ -49,7 +50,7 @@ func (c Config) Enabled() bool { return c.Password != "" || c.PasswordHash != ""
 type UI struct {
 	c     Config
 	next  http.Handler
-	mux   *http.ServeMux
+	mux   *routes.Mux
 	pages map[string]*template.Template
 	login *template.Template
 
@@ -93,7 +94,7 @@ func New(c Config, next http.Handler) (*UI, error) {
 	if c.Sleep == nil {
 		c.Sleep = time.Sleep
 	}
-	u := &UI{c: c, next: next, mux: http.NewServeMux(), pages: map[string]*template.Template{},
+	u := &UI{c: c, next: next, mux: &routes.Mux{}, pages: map[string]*template.Template{},
 		sessions: newSessions(c.Now), limiter: newLimiter(c.Now), pk: newPasskeys(c)}
 	if c.SessionFile != "" {
 		u.sessions.persist(c.SessionFile, loginCheck(c))
@@ -121,6 +122,9 @@ func (u *UI) parseTemplates() error {
 	u.login, err = template.New("login.html").Funcs(funcs).ParseFS(webFS, "web/templates/login.html")
 	return err
 }
+
+// Routes lists the patterns of all routes of the interface, without the ones of the API.
+func (u *UI) Routes() []string { return u.mux.Patterns() }
 
 func (u *UI) routes() {
 	m := u.mux

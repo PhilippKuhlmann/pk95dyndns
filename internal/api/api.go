@@ -20,6 +20,7 @@ import (
 	"pk95dyndns/internal/engine"
 	"pk95dyndns/internal/events"
 	"pk95dyndns/internal/ipdetect"
+	"pk95dyndns/internal/routes"
 	"pk95dyndns/internal/store"
 )
 
@@ -44,7 +45,7 @@ type API struct {
 	d         Deps
 	tokenHash [32]byte
 	tokenOK   bool
-	mux       *http.ServeMux
+	mux       *routes.Mux
 
 	rlMu      sync.Mutex
 	rateLimit map[string]time.Time
@@ -55,7 +56,7 @@ func New(d Deps) *API {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	a := &API{d: d, mux: http.NewServeMux(), rateLimit: map[string]time.Time{}}
+	a := &API{d: d, mux: &routes.Mux{}, rateLimit: map[string]time.Time{}}
 	if len(d.Token) >= minTokenLen {
 		a.tokenHash = sha256.Sum256([]byte(d.Token))
 		a.tokenOK = true
@@ -63,6 +64,9 @@ func New(d Deps) *API {
 	a.routes()
 	return a
 }
+
+// Routes lists the patterns of all routes.
+func (a *API) Routes() []string { return a.mux.Patterns() }
 
 func (a *API) routes() {
 	m := a.mux

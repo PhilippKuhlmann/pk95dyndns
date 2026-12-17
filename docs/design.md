@@ -351,6 +351,9 @@ Without that token only `/core/health` answers. Notifications only go to the log
 - Design: the UI kit of PK95 Core (`ui-kit/dist`, copied unchanged to `internal/ui/web/ui`, served under `/ui/`)
   with Alpine.js. The pages mirror Core's DynDNS module (titles, texts, columns, order); `web/app.js` holds the page
   logic, `web/templates` the Go templates converted from Core's Blade views.
+- Login page (from v1.6): from 1024 px on the kit's animated drawing next to the card, `/ui/plans/dyndns.svg` or
+  `dyndns-dark.svg` by theme; narrower pages show (and load) the card alone. Served without a login as
+  `image/svg+xml`, styles are inside the file, the CSP is unchanged. The drawings of the other apps are not shipped.
 - Login as in Core: one user (`PK95_UI_USER`, default `admin`), constant-time comparison, 8 failures per IP and per
   user name in 10 minutes, then 429; 800 ms pause after each failure. Behind a reverse proxy (from v1.5,
   `PK95_TRUSTED_PROXIES`, IPs or CIDRs, not under Core): if the peer is in the list, the address is the rightmost

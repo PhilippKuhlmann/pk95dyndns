@@ -361,6 +361,40 @@ func TestStatic(t *testing.T) {
 	}
 }
 
+// The login page shows the app's drawing (one per theme, from 1024 px on); both files are served
+// without a login, as SVG images and without a wider content security policy. The drawings of the
+// other apps are not shipped.
+func TestLoginDrawing(t *testing.T) {
+	u := newUI(t, Config{Password: password})
+	c := newClient(t, u)
+	res := c.do("GET", "/login", "")
+	page := text(t, res)
+	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "img-src 'self' data:;") {
+		t.Errorf("CSP %q", csp)
+	}
+	if !strings.Contains(page, "lg:grid-cols-[26rem_1fr]") {
+		t.Error("no second column for the drawing")
+	}
+	for path, class := range map[string]string{
+		"/ui/plans/dyndns.svg":      "hidden h-auto max-h-[82vh] w-full lg:block lg:dark:hidden",
+		"/ui/plans/dyndns-dark.svg": "hidden h-auto max-h-[82vh] w-full lg:dark:block",
+	} {
+		img := regexp.MustCompile(`<img src="` + regexp.QuoteMeta(path) + `"[^>]*>`).FindString(page)
+		if !strings.Contains(img, class) || !strings.Contains(img, `alt=""`) {
+			t.Errorf("%s on the login page: %q", path, img)
+		}
+		res := newClient(t, u).do("GET", path, "") // a fresh browser, no session
+		body := text(t, res)
+		if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "image/svg+xml" || !strings.HasPrefix(body, "<svg ") {
+			t.Errorf("%s: %d %s", path, res.StatusCode, res.Header.Get("Content-Type"))
+		}
+	}
+	files, err := webFS.ReadDir("web/ui/plans")
+	if err != nil || len(files) != 2 {
+		t.Errorf("drawings shipped: %v %v", files, err)
+	}
+}
+
 func TestSecureCookieBehindHTTPS(t *testing.T) {
 	u := newUI(t, Config{Password: password})
 	req := httptest.NewRequest("GET", "/login", nil)

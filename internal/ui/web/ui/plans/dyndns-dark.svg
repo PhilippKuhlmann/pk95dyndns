@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 16 760 596" width="760" height="596">
+<!-- dyndns: the public address changes and reaches the DNS provider. Names and addresses are examples. -->
+<style>svg{--bg:#111827;--f:#16294a;--l:#28558f;--m:#3d7fcf;--t:#8ab8ec;--d:#5f94d6;--p:#59b0ff;--hi:#3391f0;--w:#f0a13a} text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; } .l { stroke: var(--l); stroke-width: 1.7; fill: none; } .m { stroke: var(--m); stroke-width: 2; fill: none; } .w { stroke: var(--w); stroke-width: 1.8; fill: none; } .h { fill: var(--hi); } .s { fill: var(--f); } .o { fill: var(--bg); } .wf { fill: var(--w); } .ph { stroke: var(--p); } .dash { stroke-dasharray: 7 5; } .t { font-size: 15px; font-weight: 500; fill: var(--t); } .d { font-size: 12.5px; fill: var(--d); } .wt { font-size: 12.5px; font-weight: 500; fill: var(--w); } .c { text-anchor: middle; } .e { text-anchor: end; } .p { stroke: var(--p); stroke-width: 3; stroke-linecap: round; fill: none; stroke-dasharray: 3 100; animation: run 6s linear infinite; } .pw { stroke: var(--w); } .k { fill: var(--p); animation: blink 4s ease-in-out infinite; } .on { animation: on 10s ease-in-out infinite; } .grow { transform-box: fill-box; transform-origin: left center; animation: grow 10s ease-in-out infinite; } .ping { transform-box: fill-box; transform-origin: center; animation: ping 4.5s ease-out infinite; } .x1 { animation: x1 9s ease-in-out infinite; } .x2 { animation: x2 9s ease-in-out infinite; opacity: 0; } .alt { animation: alt 10s ease-in-out infinite; opacity: 0; } .neu { animation: neu 10s ease-in-out infinite; } .fill { transform-box: fill-box; transform-origin: left center; animation: fill 10s ease-in-out infinite; } @keyframes run { from { stroke-dashoffset: 103; } to { stroke-dashoffset: 0; } } @keyframes blink { 50% { opacity: .25; } } @keyframes on { 0%, 100% { opacity: .16; } 12%, 80% { opacity: 1; } } @keyframes grow { 0% { transform: scaleX(0); } 25%, 90% { transform: scaleX(1); } 100% { transform: scaleX(0); } } @keyframes ping { from { transform: scale(.35); opacity: .9; } to { transform: scale(1); opacity: 0; } } @keyframes x1 { 0%, 44% { opacity: 1; } 50%, 94% { opacity: 0; } 100% { opacity: 1; } } @keyframes x2 { 0%, 44% { opacity: 0; } 50%, 94% { opacity: 1; } 100% { opacity: 0; } } @keyframes spin { to { transform: rotate(360deg); } } @keyframes slide { to { transform: translateX(-200px); } } @keyframes pull { 0%, 100% { transform: translateX(0); } 30%, 60% { transform: translateX(34px); } } @keyframes ecg { from { stroke-dashoffset: 100; } 60%, 100% { stroke-dashoffset: 0; } } @keyframes sway { 0%, 100% { transform: rotate(-14deg); } 50% { transform: rotate(16deg); } } @keyframes drop { 0% { transform: translateY(-34px); opacity: 0; } 18%, 90% { transform: none; opacity: 1; } 100% { transform: none; opacity: 0; } } @keyframes alt { 0%, 24% { opacity: 1; } 30%, 94% { opacity: 0; } 100% { opacity: 1; } } @keyframes neu { 0%, 24% { opacity: 0; } 30%, 94% { opacity: 1; } 100% { opacity: 0; } } @keyframes fill { 0% { transform: scaleX(0); } 26%, 94% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } } @media (prefers-reduced-motion: reduce) { * { animation: none !important; } .p, .ping { opacity: 0; } }</style>
+<circle cx="380" cy="315" r="225" class="l"/>
+<circle cx="380" cy="315" r="191" class="l dash"/>
+<path d="M155 315 A225 225 0 0 1 605 315" pathLength="100" class="p" style="animation-duration:6.4s;animation-delay:-0.0s"/>
+<path d="M605 315 A225 225 0 0 1 155 315" pathLength="100" class="p" style="animation-duration:7.3s;animation-delay:-0.0s"/>
+<path d="M155 315 A225 225 0 0 1 605 315" pathLength="100" class="p" style="animation-duration:6.4s;animation-delay:-2.13s"/>
+<path d="M605 315 A225 225 0 0 1 155 315" pathLength="100" class="p" style="animation-duration:7.3s;animation-delay:-2.43s"/>
+<path d="M155 315 A225 225 0 0 1 605 315" pathLength="100" class="p" style="animation-duration:6.4s;animation-delay:-4.26s"/>
+<path d="M605 315 A225 225 0 0 1 155 315" pathLength="100" class="p" style="animation-duration:7.3s;animation-delay:-4.86s"/>
+<g transform="translate(539 156) rotate(45)">
+<path d="M-9 -9 L3 0 L-9 9" class="m" style="stroke-width:3"/></g>
+<g transform="translate(539 474) rotate(135)">
+<path d="M-9 -9 L3 0 L-9 9" class="m" style="stroke-width:3"/></g>
+<g transform="translate(221 474) rotate(225)">
+<path d="M-9 -9 L3 0 L-9 9" class="m" style="stroke-width:3"/></g>
+<g transform="translate(221 156) rotate(315)">
+<path d="M-9 -9 L3 0 L-9 9" class="m" style="stroke-width:3"/></g>
+<rect x="282" y="56" width="196" height="68" class="m o"/>
+<text x="380" y="85" class="t c">PK95 DynDNS</text>
+<text x="380" y="107" class="d c">erkennt den Wechsel</text>
+<rect x="507" y="281" width="196" height="68" class="m o"/>
+<text x="605" y="310" class="t c">DNS-Anbieter</text>
+<text x="605" y="332" class="d c">Eintrag A und AAAA</text>
+<rect x="282" y="506" width="196" height="68" class="m o"/>
+<text x="380" y="535" class="t c">vpn.example.com</text>
+<text x="380" y="557" class="d c">bleibt erreichbar</text>
+<rect x="57" y="281" width="196" height="68" class="m o"/>
+<text x="155" y="310" class="t c">Router</text>
+<text x="155" y="332" class="d c">neue Adresse</text>
+<g class="x1">
+<text x="380" y="319" class="t c" style="font-size:27px;font-weight:600">203.0.113.17</text></g>
+<g class="x2">
+<text x="380" y="319" class="t c" style="font-size:27px;font-weight:600;fill:var(--p)">203.0.113.84</text></g>
+<text x="380" y="277" class="d c">öffentliche Adresse</text>
+<text x="380" y="353" class="d c">aktualisiert in Sekunden</text>
+</svg>

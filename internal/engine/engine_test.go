@@ -30,13 +30,14 @@ const sentinel = "sentinel-secret-7f3a9c"
 var ctx = context.Background()
 
 type fakeProv struct {
-	mu    sync.Mutex
-	calls []provider.Request
-	next  func(provider.Request) provider.Result
+	mu        sync.Mutex
+	calls     []provider.Request
+	next      func(provider.Request) provider.Result
+	needsIPv4 bool // like DuckDNS
 }
 
 func (f *fakeProv) Info() provider.Info {
-	return provider.Info{ID: "fake", Name: "Fake", IPVersions: []string{"ipv4", "ipv6", "both"}}
+	return provider.Info{ID: "fake", Name: "Fake", IPVersions: []string{"ipv4", "ipv6", "both"}, NeedsIPv4: f.needsIPv4}
 }
 
 func (f *fakeProv) Update(_ context.Context, _ *provider.Client, r provider.Request) provider.Result {
@@ -713,5 +714,87 @@ func TestReleaseRepeatBlocks(t *testing.T) {
 	h.check()
 	if got := h.entry(stuck.ID); got.State != "ok" || got.LastIPv4 != "203.0.113.20" || h.prov.count() != n+1 {
 		t.Fatalf("real change after the release: %+v, %d updates", got, h.prov.count()-n)
+	}
+}
+
+// When the database takes no writes (a full disk), a sent update must not be sent again on every
+// check: the engine keeps the result and saves it once the database works again.
+func TestUnwritableDatabase(t *testing.T) {
+	h := newHarness(t, nil)
+	e := h.addEntry("home.example.com", "ipv4", nil)
+	h.check()
+	if err := h.st.SetReadOnly(true); err != nil {
+		t.Fatal(err)
+	}
+	h.setIP("203.0.113.20")
+	for range 10 {
+		h.check()
+		h.clk.add(5 * time.Minute)
+	}
+	if n := h.prov.count(); n != 2 {
+		t.Fatalf("%d updates with a read-only database, want 2", n)
+	}
+	if got := h.entry(e.ID); got.LastIPv4 != "203.0.113.10" {
+		t.Fatalf("the database took a write: %+v", got)
+	}
+	if err := h.st.SetReadOnly(false); err != nil {
+		t.Fatal(err)
+	}
+	h.check()
+	if got := h.entry(e.ID); got.LastIPv4 != "203.0.113.20" || got.State != "ok" || h.prov.count() != 2 {
+		t.Fatalf("after the database works again: %+v, %d updates", got, h.prov.count())
+	}
+	// An edit meanwhile wins over a kept result.
+	if err := h.st.SetReadOnly(true); err != nil {
+		t.Fatal(err)
+	}
+	h.setIP("203.0.113.30")
+	h.check()
+	if err := h.st.SetReadOnly(false); err != nil {
+		t.Fatal(err)
+	}
+	got := h.entry(e.ID)
+	got.Hostname, got.UpdatedAt = "nas.example.com", got.UpdatedAt+1 // as the API saves an edit
+	if err := h.st.SaveEntry(got); err != nil {
+		t.Fatal(err)
+	}
+	h.check()
+	if n := h.prov.count(); n != 4 || h.prov.last().Hostname != "nas.example.com" {
+		t.Fatalf("after an edit: %d updates, last %+v", n, h.prov.last())
+	}
+}
+
+// A provider that takes the request's source address when the IPv4 is missing (DuckDNS) gets the
+// published IPv4 while the current one is unknown (CGNAT, detection failed), and no request at
+// all if there was never one: never the network operator's address.
+func TestProviderNeedsIPv4(t *testing.T) {
+	h := newHarness(t, func(s *config.Settings) { s.IPv6Sources = []string{"interface"} })
+	h.prov.needsIPv4 = true
+	if err := os.WriteFile(h.det.IfInet6Path, []byte("20010db8000000010000000000000010 02 40 00 80     eth0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := h.addEntry("home.example.com", "both", nil)
+	h.check()
+	if r := h.prov.last(); r.IPv4 != "203.0.113.10" || r.IPv6 != "2001:db8:0:1::10" {
+		t.Fatalf("first update %+v", r)
+	}
+	h.setIP("100.64.0.7") // the router lost its public IPv4 (CGNAT)
+	if err := os.WriteFile(h.det.IfInet6Path, []byte("20010db8000000020000000000000010 02 40 00 80     eth0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.check()
+	if r := h.prov.last(); h.prov.count() != 2 || r.IPv4 != "203.0.113.10" || r.IPv6 != "2001:db8:0:2::10" {
+		t.Fatalf("IPv6 change without IPv4: %d updates, last %+v", h.prov.count(), r)
+	}
+	if got := h.entry(e.ID); got.LastIPv4 != "203.0.113.10" || got.LastIPv6 != "2001:db8:0:2::10" {
+		t.Fatalf("entry %+v", got)
+	}
+	fresh := h.addEntry("vpn.example.com", "both", nil) // never had an IPv4
+	h.check()
+	if h.prov.count() != 2 {
+		t.Fatalf("request without any IPv4: %+v", h.prov.last())
+	}
+	if got := h.entry(fresh.ID); got.State != "pending" {
+		t.Fatalf("waiting entry %+v", got)
 	}
 }

@@ -2,6 +2,7 @@ package netx
 
 import (
 	"net/netip"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -138,4 +139,48 @@ func TestIIDAndCombine(t *testing.T) {
 	if Prefix64(netip.MustParseAddr("2001:db8:1:2:3:4:5:6")).String() != "2001:db8:1:2::/64" {
 		t.Error("Prefix64")
 	}
+}
+
+// After a router crash the old prefix is not withdrawn: its address stays usable with a preferred
+// lifetime that runs down, next to the address of the new prefix. The renewed one is picked.
+func TestPickStablePrefersRenewedPrefix(t *testing.T) {
+	AllowDocumentation = true
+	defer func() { AllowDocumentation = false }()
+	addrs, err := ParseIfInet6(strings.NewReader(
+		"20010db8000000010000000000000010 02 40 00 00     eth0\n" + // old prefix, the lower address
+			"20010db8000000020000000000000010 02 40 00 00     eth0\n"))
+	if err != nil || len(addrs) != 2 {
+		t.Fatal(addrs, err)
+	}
+	pick := func(oldLeft, newLeft uint32) string {
+		addrs[0].Preferred, addrs[1].Preferred = oldLeft, newLeft
+		a, _ := PickStable(addrs, "eth0")
+		return a.Addr.String()
+	}
+	if got := pick(0, 0); got != "2001:db8:0:1::10" {
+		t.Errorf("lifetimes unknown: %s (as before: the lowest)", got)
+	}
+	if got := pick(2*3600, 14400); got != "2001:db8:0:2::10" {
+		t.Errorf("old prefix running down: %s", got)
+	}
+	if got := pick(14000, 14400); got != "2001:db8:0:1::10" {
+		t.Errorf("both renewed: %s, want the stable choice", got)
+	}
+	if got := pick(0xffffffff, 14400); got != "2001:db8:0:1::10" {
+		t.Errorf("forever: %s", got)
+	}
+}
+
+func TestPreferredLifetimes(t *testing.T) {
+	lt := PreferredLifetimes()
+	if runtime.GOOS != "linux" {
+		if lt != nil {
+			t.Fatal("lifetimes outside Linux")
+		}
+		return
+	}
+	if v, ok := lt[netip.MustParseAddr("::1")]; ok && v != 0xffffffff {
+		t.Errorf("::1 preferred %d, want forever", v)
+	}
+	t.Logf("%d addresses", len(lt))
 }

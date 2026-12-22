@@ -261,8 +261,11 @@ func (u *UI) handlePasskeyLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, msgChallenge)
 		return
 	}
+	if !u.limiter.take(ipKey) { // counted before the check (parallel attempts)
+		writeJSON(w, http.StatusTooManyRequests, msgTooMany)
+		return
+	}
 	if !u.verifyPasskeyLogin(data, in.Credential, now) {
-		u.limiter.hit(ipKey)
 		u.c.Sleep(loginPause)
 		writeJSON(w, http.StatusUnprocessableEntity, msgPasskeyInvalid)
 		return
@@ -541,12 +544,16 @@ func (u *UI) handleConfirm(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, msgPasswordWrong)
 		return
 	}
+	if !u.limiter.take(keys...) { // counted before the check (parallel attempts)
+		writeJSON(w, http.StatusTooManyRequests, msgTooMany)
+		return
+	}
 	if !u.checkCredentials(u.c.User, in.Password) {
-		u.limiter.hit(keys...)
 		u.c.Sleep(loginPause)
 		writeJSON(w, http.StatusUnprocessableEntity, msgPasswordWrong)
 		return
 	}
+	u.limiter.undo(keys...) // a right password uses up no attempt
 	u.sessions.setConfirmed(s, u.c.Now())
 	w.WriteHeader(http.StatusNoContent)
 }

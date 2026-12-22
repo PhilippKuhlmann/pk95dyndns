@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -405,5 +406,64 @@ func TestSecureCookieBehindHTTPS(t *testing.T) {
 		if !ck.Secure {
 			t.Fatalf("%s not Secure behind HTTPS", ck.Name)
 		}
+	}
+}
+
+// Parallel wrong passwords cannot pass the limit: every attempt is counted before the check.
+func TestLoginLimitParallel(t *testing.T) {
+	hash, _ := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	u := newUI(t, Config{PasswordHash: string(hash), Sleep: func(time.Duration) { time.Sleep(50 * time.Millisecond) }})
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	got := map[int]int{}
+	for range 30 {
+		c := newClient(t, u)
+		token := find(t, formToken, text(t, c.do("GET", "/login", "")))
+		wg.Go(func() {
+			s := c.do("POST", "/login", form("csrf_token", token, "username", "admin", "password", "falsch")).StatusCode
+			mu.Lock()
+			got[s]++
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	if got[http.StatusUnauthorized] != loginMaxAttempts || got[http.StatusTooManyRequests] != 30-loginMaxAttempts {
+		t.Fatalf("answers %v, want %d checked", got, loginMaxAttempts)
+	}
+}
+
+// A right password uses up no attempt: the last one before the limit still signs in, and
+// confirmations with the right password never lock anybody out.
+func TestRightPasswordUsesNoAttempt(t *testing.T) {
+	u := newUI(t, Config{Password: password})
+	c := newClient(t, u)
+	login := func(pass string) int {
+		token := find(t, formToken, text(t, c.do("GET", "/login", "")))
+		return c.do("POST", "/login", form("csrf_token", token, "username", "admin", "password", pass)).StatusCode
+	}
+	for i := 0; i < loginMaxAttempts-1; i++ {
+		if s := login("falsch"); s != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: %d", i+1, s)
+		}
+	}
+	if s := login(password); s != http.StatusSeeOther {
+		t.Fatalf("right password as the last attempt: %d", s)
+	}
+	csrf := find(t, regexp.MustCompile(`<meta name="csrf-token" content="([^"]+)"`), text(t, c.do("GET", "/", "")))
+	confirm := func(pass string) int {
+		return c.do("POST", "/account/confirm", `{"password":"`+pass+`"}`, "X-CSRF-Token", csrf).StatusCode
+	}
+	for i := range 2 * loginMaxAttempts {
+		if s := confirm(password); s != http.StatusNoContent {
+			t.Fatalf("confirmation %d: %d", i+1, s)
+		}
+	}
+	for i := 0; i < loginMaxAttempts; i++ {
+		if s := confirm("falsch"); s != http.StatusUnprocessableEntity {
+			t.Fatalf("wrong confirmation %d: %d", i+1, s)
+		}
+	}
+	if s := confirm(password); s != http.StatusTooManyRequests {
+		t.Fatalf("after %d wrong confirmations: %d", loginMaxAttempts, s)
 	}
 }

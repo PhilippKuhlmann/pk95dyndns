@@ -98,7 +98,7 @@ Containers.
 ```yaml
 services:
   dyndns:
-    image: ghcr.io/philippkuhlmann/pk95-dyndns:1.0.0
+    image: ghcr.io/philippkuhlmann/pk95-dyndns:1.7.1
     container_name: pk95-dyndns
     restart: unless-stopped
     # Host network: no "ports:" needed, the API listens directly on the host.
@@ -211,7 +211,7 @@ Sie gelten nur für genau diese Adresse.
 echo "PK95_UI_PASSWORD=$(openssl rand -base64 18)" > .env
 docker run -d --name pk95-dyndns --restart unless-stopped --network host --env-file .env \
   -e PK95DYNDNS_LISTEN=0.0.0.0:8470 -e TZ=Europe/Berlin \
-  -v pk95dyndns_data:/var/lib/pk95dyndns ghcr.io/philippkuhlmann/pk95-dyndns:1.6.0
+  -v pk95dyndns_data:/var/lib/pk95dyndns ghcr.io/philippkuhlmann/pk95-dyndns:1.7.1
 cat .env
 ```
 
@@ -222,7 +222,7 @@ Danach `http://<Host>:8470` öffnen und mit `admin` und dem Passwort aus `.env` 
 ```yaml
 services:
   dyndns:
-    image: ghcr.io/philippkuhlmann/pk95-dyndns:1.6.0
+    image: ghcr.io/philippkuhlmann/pk95-dyndns:1.7.1
     container_name: pk95-dyndns
     restart: unless-stopped
     network_mode: host
@@ -259,7 +259,7 @@ nötig und erreicht den Browser nie; mit Token bleibt `/api/` für Skripte offen
 Zum Ausprobieren ohne Router, Anbieter und Zugangsdaten:
 
 ```bash
-docker run --rm -p 8470:8470 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-dyndns:1.6.0
+docker run --rm -p 8470:8470 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-dyndns:1.7.1
 ```
 
 Dann `http://localhost:8470` öffnen und mit Benutzer `demo`, Passwort `pk95-demo-2026` anmelden (die

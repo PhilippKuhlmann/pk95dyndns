@@ -55,7 +55,7 @@
     const WARNING_PAGES = {
         auth_failed: ['/konten', 'Zu den Konten'], blocked: ['/eintraege', 'Zu den Einträgen'], retrying: ['/eintraege', 'Zu den Einträgen'],
         detection_failed: ['/einstellungen', 'Zu den Einstellungen'], sources_disagree: ['/einstellungen', 'Zu den Einstellungen'],
-        no_ipv6: ['/einstellungen', 'Zu den Einstellungen'],
+        no_ipv6: ['/einstellungen', 'Zu den Einstellungen'], dns_differs: ['/einstellungen', 'Zu den Einstellungen'],
     };
 
     // Entries.php

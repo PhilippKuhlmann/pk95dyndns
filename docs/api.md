@@ -120,7 +120,8 @@ Example:
 - `scheduler.state`: `running` | `paused` (backup).
 - `ip.*.state`: `ok` | `unconfirmed` (new address waiting for a second source) | `failed` | `cgnat` |
   `off` (no entry uses the family).
-- Warning codes: `cgnat`, `no_ipv6`, `detection_failed`, `sources_disagree`, `auth_failed`, `blocked`, `retrying`.
+- Warning codes: `cgnat`, `no_ipv6`, `detection_failed`, `sources_disagree`, `auth_failed`, `blocked`, `retrying`,
+  `dns_differs` (from v1.7: the public DNS keeps another address, the DNS check no longer repeats it).
 
 ### `GET /api/dashboard`
 

@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -431,5 +432,41 @@ func TestSentinelSecretNeverLeaves(t *testing.T) {
 	}
 	if e.eng.Redactor().Redact("x "+sentinel+" y") != "x *** y" {
 		t.Fatal("secret not registered with the redactor")
+	}
+}
+
+// When the DNS check stopped repeating an address, the status says why.
+func TestDNSDiffersWarning(t *testing.T) {
+	e := newEnv(t)
+	createAccount(t, e, `{"name":"Test","provider":"dyndns2","config":{"server":"https://dyndns.example.com/nic/update","username":"u"},"secrets":{"password":"example-password"}}`)
+	e.mustStatus(e.do("POST", "/api/entries", `{"hostname":"home.example.com","account_id":1}`), 201)
+	en, err := e.st.Entry(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	en.State = "ok"
+	if saved, err := e.st.SaveEntryRuntime(en); err != nil || !saved {
+		t.Fatal(err)
+	}
+	warnings := func() string {
+		var out struct{ Warnings []warning }
+		r := e.do("GET", "/api/status", "")
+		e.mustStatus(r, 200)
+		r.json(t, &out)
+		return fmt.Sprint(out.Warnings)
+	}
+	if w := warnings(); strings.Contains(w, "dns_differs") {
+		t.Fatalf("warning without a hold: %s", w)
+	}
+	if err := e.st.SetJSON("dns_repeats", map[int64]any{1: map[string]any{"target": "203.0.113.10|", "repeats": 2, "held": true}}); err != nil {
+		t.Fatal(err)
+	}
+	if e.eng, err = engine.New(engine.Options{Store: e.st, Providers: provider.Registry(nil), Client: provider.NewClient("test"),
+		Detector: ipdetect.New("test"), Now: func() time.Time { return e.now }}); err != nil {
+		t.Fatal(err)
+	}
+	e.api.d.Engine = e.eng
+	if w := warnings(); !strings.Contains(w, "dns_differs") || !strings.Contains(w, "home.example.com") {
+		t.Fatalf("no warning: %s", w)
 	}
 }

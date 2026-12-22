@@ -633,3 +633,85 @@ func TestSecretsNotInHistoryOrEvents(t *testing.T) {
 		t.Fatal("secret in the database in plain text")
 	}
 }
+
+// A public DNS that always answers with another address (a provider's proxy) must not make the
+// engine send the same address over and over: after dnsMaxRepeats it stops, says why, survives a
+// restart, never reaches the daily limit, and a real change is still sent at once.
+func TestDNSVerifyStopsRepeating(t *testing.T) {
+	h := newHarness(t, func(s *config.Settings) { s.DNSVerify = true })
+	e := h.addEntry("home.example.com", "ipv4", nil)
+	h.check()
+	h.dnsAns.Store("198.51.100.99") // what the proxy answers, always
+	for range 24 * 12 {             // a day of checks every 5 minutes
+		h.check()
+		h.clk.add(5 * time.Minute)
+	}
+	if n := h.prov.count(); n != 1+dnsMaxRepeats {
+		t.Fatalf("%d updates in a day, want %d", n, 1+dnsMaxRepeats)
+	}
+	if got := h.entry(e.ID); got.State != "ok" || !h.eng.DNSHeld()[e.ID] {
+		t.Fatalf("state %q, held %v", got.State, h.eng.DNSHeld())
+	}
+	h.start() // a restart does not start the repeats again
+	for range 24 {
+		h.check()
+		h.clk.add(5 * time.Minute)
+	}
+	if n := h.prov.count(); n != 1+dnsMaxRepeats || !h.eng.DNSHeld()[e.ID] {
+		t.Fatalf("after a restart: %d updates, held %v", n, h.eng.DNSHeld())
+	}
+	h.setIP("203.0.113.20") // a real change goes out at once
+	h.check()
+	if n := h.prov.count(); n != 2+dnsMaxRepeats || h.prov.last().IPv4 != "203.0.113.20" {
+		t.Fatalf("real change: %d updates, last %+v", n, h.prov.last())
+	}
+	h.dnsAns.Store("") // the DNS agrees again: no hold, no warning
+	h.check()
+	if len(h.eng.DNSHeld()) != 0 || h.entry(e.ID).State != "ok" {
+		t.Fatalf("held after the DNS agreed: %v", h.eng.DNSHeld())
+	}
+}
+
+// Entries that the daily limit stopped because of these repeats (before the fix) continue after
+// the update, and their real changes are sent although the repeats fill the last 24 hours. An
+// entry stopped by real changes stays stopped.
+func TestReleaseRepeatBlocks(t *testing.T) {
+	h := newHarness(t, func(s *config.Settings) { s.DNSVerify = true; s.MaxUpdatesPerDay = 48 })
+	stuck := h.addEntry("home.example.com", "ipv4", nil)
+	flapping := h.addEntry("vpn.example.com", "ipv4", nil)
+	h.check()
+	for _, en := range []*store.Entry{stuck, flapping} {
+		for i := range 48 {
+			old, new, trigger := "203.0.113.10", "203.0.113.10", "forced" // the old repeats
+			if en == flapping {
+				old, new, trigger = fmt.Sprintf("203.0.113.%d", 100+i), fmt.Sprintf("203.0.113.%d", 101+i), "change"
+			}
+			if err := h.st.AddHistory(&store.HistoryItem{At: h.ms() - int64(i)*60_000, Kind: "update", EntryID: en.ID,
+				Hostname: en.Hostname, OldIP: old, NewIP: new, Trigger: trigger, Result: "ok", Code: "nochg"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got := h.entry(en.ID)
+		got.State, got.BlockReason, got.LastError = "blocked", "limit", "Zu viele Aktualisierungen in 24 Stunden – bitte Einstellungen prüfen."
+		if saved, err := h.st.SaveEntryRuntime(got); err != nil || !saved {
+			t.Fatal(err)
+		}
+	}
+	n := h.prov.count()
+	h.start() // the update
+	if got := h.entry(stuck.ID); got.State != "pending" || got.BlockReason != "" || got.LastError != "" {
+		t.Fatalf("stuck entry not released: %+v", got)
+	}
+	if got := h.entry(flapping.ID); got.State != "blocked" || got.BlockReason != "limit" {
+		t.Fatalf("entry stopped by real changes released: %+v", got)
+	}
+	h.check()
+	if got := h.entry(stuck.ID); got.State != "ok" || h.prov.count() != n {
+		t.Fatalf("released entry: %+v, %d updates", got, h.prov.count()-n)
+	}
+	h.setIP("203.0.113.20")
+	h.check()
+	if got := h.entry(stuck.ID); got.State != "ok" || got.LastIPv4 != "203.0.113.20" || h.prov.count() != n+1 {
+		t.Fatalf("real change after the release: %+v, %d updates", got, h.prov.count()-n)
+	}
+}

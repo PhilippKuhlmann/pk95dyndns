@@ -118,8 +118,14 @@ type IfAddr struct {
 	PrefixLen int
 	Flags     []string
 	Usable    bool
+	Preferred uint32 // remaining preferred lifetime in seconds (PreferredLifetimes); 0 = unknown
 	raw       int
 }
+
+// lifetimeSlack: preferred lifetimes closer than this count as equal. A router renews its prefixes
+// at least every 30 minutes (MaxRtrAdvInterval); a prefix it no longer announces (an old one after a
+// router crash, which no withdrawal reached) falls further behind with every minute.
+const lifetimeSlack = 30 * 60
 
 // ParseIfInet6 parses the content of /proc/net/if_inet6.
 func ParseIfInet6(r io.Reader) ([]IfAddr, error) {
@@ -197,7 +203,8 @@ func ReadIfInet6(path string) ([]IfAddr, error) {
 }
 
 // PickStable returns the best usable address of iface (all interfaces if iface is empty):
-// static before EUI-64 before stable-privacy, then the lowest address for a stable choice.
+// static before EUI-64 before stable-privacy; among those the ones still renewed (a preferred
+// lifetime not clearly shorter than the longest), then the lowest address for a stable choice.
 func PickStable(addrs []IfAddr, iface string) (IfAddr, bool) {
 	var c []IfAddr
 	for _, a := range addrs {
@@ -224,6 +231,18 @@ func PickStable(addrs []IfAddr, iface string) (IfAddr, bool) {
 		}
 		return c[i].Addr.Less(c[j].Addr)
 	})
+	best := rank(c[0])
+	var longest uint32
+	for _, a := range c {
+		if rank(a) == best {
+			longest = max(longest, a.Preferred)
+		}
+	}
+	for _, a := range c { // sorted: the first one of the best rank that is still renewed
+		if rank(a) == best && uint64(a.Preferred)+lifetimeSlack >= uint64(longest) {
+			return a, true
+		}
+	}
 	return c[0], true
 }
 

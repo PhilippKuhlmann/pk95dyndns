@@ -136,7 +136,7 @@ Default: `["http"]`. With `["fritzbox", "http"]` the FRITZ!Box is asked first an
 
 | id | gives | how |
 |---|---|---|
-| `interface` | host address and prefix | global addresses of an interface (setting `ipv6_interface`, empty = the interface of the IPv6 default route) from `/proc/net/if_inet6`. Skips temporary (privacy), deprecated, tentative and DAD-failed addresses, link-local and ULA (`fc00::/7`). Prefers a stable address (EUI-64 or stable-privacy). Prefix = the address with its prefix length (normally /64). |
+| `interface` | host address and prefix | global addresses of an interface (setting `ipv6_interface`, empty = the interface of the IPv6 default route) from `/proc/net/if_inet6`. Skips temporary (privacy), deprecated, tentative and DAD-failed addresses, link-local and ULA (`fc00::/7`). Prefers a stable address (EUI-64 or stable-privacy); among equal ones the address of a prefix the router still renews (remaining preferred lifetime from netlink, Linux only; more than 30 minutes behind the longest one = a prefix no longer announced, e.g. after a router crash), then the lowest address. Prefix = the address with its prefix length (normally /64). |
 | `http` | host address | services over `tcp6`: `https://api6.ipify.org`, `https://ipv6.icanhazip.com`, `https://v6.ident.me`. With privacy extensions this is the *temporary* source address, so `interface` comes first by default. |
 | `fritzbox` | prefix | `X_AVM_DE_GetIPv6Prefix` (the prefix the FRITZ!Box got delegated, e.g. a /56); the LAN /64 is then taken from the LXC's interface if it lies inside it |
 
@@ -208,7 +208,7 @@ Every provider adapter maps its answer to one class:
 |---|---|---|
 | `ok` | `good <ip>`, `nochg <ip>`, HTTP 200 with the new content (APIs) | store `last_ip*`, `fail_count = 0`, state `ok` |
 | `transient` | network error, timeout, HTTP 5xx, `911`, `dnserr`, HTTP 429 | retry with backoff |
-| `auth` | `badauth`, HTTP 401/403, Cloudflare invalid token | **account** → `auth_failed`, all its entries `blocked` (`badauth`) |
+| `auth` | `badauth`, HTTP 401/403 (except an HTML page without `WWW-Authenticate`, e.g. maintenance: transient, again after 30 min), Cloudflare invalid token | **account** → `auth_failed`, all its entries `blocked` (`badauth`) |
 | `entry` | `nohost`, `notfqdn`, `numhost`, `!yours`, zone or record not found (without `create_missing`) | entry `blocked` with the reason |
 | `abuse` | `abuse`, `badagent`, `!donator` | entry `blocked`; for `abuse` also no request to that account for 24 h |
 
@@ -226,7 +226,8 @@ a manual update does. After 3 transient failures in a row `dyndns.update.failed`
 
 Safety net: at most `max_updates_per_day` (default 48) requests per entry in 24 h. Above that the entry is `blocked`
 with reason `limit` and the message „Zu viele Aktualisierungen in 24 Stunden – bitte Einstellungen prüfen.“
-(this would only happen through a bug or a flapping IP). Repeats of an unchanged address that nobody asked for (DNS
+(this would only happen through a bug or a flapping IP). If the database cannot be written (full disk), the engine keeps
+the result of an update in memory and saves it with the next check that works; it does not send the address again. Repeats of an unchanged address that nobody asked for (DNS
 cross-check, weekly refresh; history trigger `forced` with `old_ip` = `new_ip`) do not count: the engine limits them
 itself, so they never stop real changes. At start, entries that the limit stopped mainly because of such repeats
 (before v1.7) are released.
@@ -242,7 +243,7 @@ whether credentials can be tested without an update. The Core UI builds its form
 | `spdyn` | spDYN / SPDNS (Securepoint) | DynDNS2, `https://update.spdyn.de/nic/update`, Basic auth | `username` (account or hostname), **`password`** (password or update token) | – |
 | `cloudflare` | Cloudflare | API v4, `Authorization: Bearer` | **`token`** (API token with *Zone → DNS → Edit*) | `zone` (empty = found by walking up the hostname with `GET /zones?name=`), `ttl` (0 = unchanged, 1 = auto), `proxied` (keep / on / off), `create_missing` |
 | `ipv64` | IPv64.net | `https://ipv64.net/nic/update?key=…&domain=…&ip=…&ip6=…` | **`key`** (DynDNS update key) | – |
-| `duckdns` | DuckDNS | `https://www.duckdns.org/update?domains=…&token=…&ip=…&ipv6=…&verbose=true` | **`token`** | – (hostname `name.duckdns.org`; `ip_version` `ipv4` or `both`, DuckDNS cannot drop the IPv4 address) |
+| `duckdns` | DuckDNS | `https://www.duckdns.org/update?domains=…&token=…&ip=…&ipv6=…&verbose=true` | **`token`** | – (hostname `name.duckdns.org`; `ip_version` `ipv4` or `both`, DuckDNS cannot drop the IPv4 address: without a current own IPv4 the published one is sent again, never an empty `ip=`, which would publish the source address) |
 | `desec` | deSEC | `https://update.dedyn.io/?hostname=…&myipv4=…&myipv6=…`, Basic auth | `username` (empty = hostname), **`token`** | – |
 | `hetzner` | Hetzner DNS | Hetzner Cloud API, RRSet `set_records`, `Authorization: Bearer` | **`token`** | `zone`, `ttl`, `create_missing` |
 | `ionos` | IONOS | Hosting API: `POST https://api.hosting.ionos.com/dns/v1/dyndns` (`X-API-Key: prefix.secret`) returns an update URL for the hostname; the app keeps the URL (encrypted) and calls it with the addresses. One DynDNS configuration per API key, so one entry per account (`max_entries: 1`) | **`api_key`** | – |
@@ -360,7 +361,7 @@ Without that token only `/core/health` answers. Notifications only go to the log
 - Login page (from v1.6): from 1024 px on the kit's animated drawing next to the card, `/ui/plans/dyndns.svg` or
   `dyndns-dark.svg` by theme; narrower pages show (and load) the card alone. Served without a login as
   `image/svg+xml`, styles are inside the file, the CSP is unchanged. The drawings of the other apps are not shipped.
-- Login as in Core: one user (`PK95_UI_USER`, default `admin`), constant-time comparison, 8 failures per IP and per
+- Login as in Core: one user (`PK95_UI_USER`, default `admin`), constant-time comparison, every attempt counted before the check (a right password uses none), 8 failures per IP and per
   user name in 10 minutes, then 429; 800 ms pause after each failure. Behind a reverse proxy (from v1.5,
   `PK95_TRUSTED_PROXIES`, IPs or CIDRs, not under Core): if the peer is in the list, the address is the rightmost
   one in `X-Forwarded-For` that is not in it; no header or an invalid entry: the peer. Then only the address counts,

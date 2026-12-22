@@ -67,6 +67,10 @@ type Info struct {
 	DocsURL       string   `json:"docs_url"`
 	AccountFields []Field  `json:"account_fields"`
 	EntryFields   []Field  `json:"entry_fields"`
+
+	// NeedsIPv4: a request without IPv4 makes the provider take the request's source address,
+	// which behind CGNAT or DS-Lite belongs to the network operator.
+	NeedsIPv4 bool `json:"-"`
 }
 
 // SecretKeys returns the keys of the secret account fields.
@@ -170,9 +174,10 @@ func NewClient(userAgent string) *Client {
 
 // response is a read HTTP answer.
 type response struct {
-	Status     int
-	Body       string
-	RetryAfter time.Duration
+	Status       int
+	Body         string
+	RetryAfter   time.Duration
+	Authenticate bool // WWW-Authenticate: the server asks for credentials
 }
 
 const maxBody = 64 << 10
@@ -189,7 +194,8 @@ func (c *Client) do(req *http.Request) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &response{Status: resp.StatusCode, Body: string(body), RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"))}, nil
+	return &response{Status: resp.StatusCode, Body: string(body), RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After")),
+		Authenticate: resp.Header.Get("WWW-Authenticate") != ""}, nil
 }
 
 func parseRetryAfter(v string) time.Duration {
@@ -225,6 +231,11 @@ func netError(err error) Result {
 func httpStatusResult(resp *response) Result {
 	code := fmt.Sprintf("http_%d", resp.Status)
 	switch {
+	case (resp.Status == http.StatusUnauthorized || resp.Status == http.StatusForbidden) && webPage(resp):
+		// A maintenance or firewall page in front of the service, not its answer: try again later
+		// instead of treating the credentials as wrong.
+		return Result{Class: ClassTransient, Code: code, RetryAfter: max(resp.RetryAfter, 30*time.Minute),
+			Message: fmt.Sprintf("Der Anbieter zeigt eine Webseite statt einer Antwort (HTTP %d), etwa wegen Wartung.", resp.Status)}
 	case resp.Status == http.StatusUnauthorized || resp.Status == http.StatusForbidden:
 		return Result{Class: ClassAuth, Code: "badauth", Message: Message("badauth")}
 	case resp.Status == http.StatusTooManyRequests:
@@ -240,6 +251,15 @@ func httpStatusResult(resp *response) Result {
 			Message: fmt.Sprintf("Der Anbieter lehnt die Anfrage ab (HTTP %d): %s", resp.Status, Snippet(resp.Body))}
 	}
 	return Result{Class: ClassOK, Code: "good", Message: Message("good")}
+}
+
+// webPage reports an HTML page that does not ask for credentials (no WWW-Authenticate).
+func webPage(resp *response) bool {
+	if resp.Authenticate {
+		return false
+	}
+	b := strings.ToLower(strings.TrimSpace(resp.Body))
+	return strings.HasPrefix(b, "<!doctype html") || strings.HasPrefix(b, "<html")
 }
 
 // Snippet returns the first 200 characters of a provider answer on one line.

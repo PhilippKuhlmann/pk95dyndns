@@ -82,12 +82,11 @@ func (u *UI) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	keys := u.loginKeys(r, username)
-	if u.limiter.blocked(keys...) {
+	if !u.limiter.take(keys...) { // counted before the check: parallel attempts cannot pass the limit
 		u.renderLogin(w, r, http.StatusTooManyRequests, username, msgTooMany)
 		return
 	}
 	if !u.checkCredentials(username, password) {
-		u.limiter.hit(keys...)
 		u.c.Sleep(loginPause)
 		u.renderLogin(w, r, http.StatusUnauthorized, username, msgWrong)
 		return
@@ -464,10 +463,36 @@ func (l *limiter) blocked(keys ...string) bool {
 	return false
 }
 
-func (l *limiter) hit(keys ...string) {
+// take counts an attempt for every key unless one of them is blocked; false: blocked, nothing
+// counted. In one step, so that parallel attempts cannot all pass the check before any counts.
+func (l *limiter) take(keys ...string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
+	for _, k := range keys {
+		if len(l.recent(k, now)) >= loginMaxAttempts {
+			return false
+		}
+	}
+	l.add(now, keys...)
+	return true
+}
+
+// undo takes back the attempt counted last by take (it succeeded).
+func (l *limiter) undo(keys ...string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, k := range keys {
+		if h := l.hits[k]; len(h) > 1 {
+			l.hits[k] = h[:len(h)-1]
+		} else {
+			delete(l.hits, k)
+		}
+	}
+}
+
+// add counts an attempt (caller holds mu).
+func (l *limiter) add(now time.Time, keys ...string) {
 	if len(l.hits) > 10000 { // many user names: forget the stale ones
 		for k := range l.hits {
 			l.recent(k, now)

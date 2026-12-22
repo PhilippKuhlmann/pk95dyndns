@@ -57,6 +57,7 @@ type Detector struct {
 	UserAgent    string
 	IfInet6Path  string
 	RoutePath    string
+	Lifetimes    func() map[netip.Addr]uint32 // preferred lifetimes of the addresses; nil = unknown
 }
 
 // New returns a Detector whose HTTP clients use only IPv4 or only IPv6.
@@ -67,6 +68,7 @@ func New(userAgent string) *Detector {
 		UserAgent:   userAgent,
 		IfInet6Path: "/proc/net/if_inet6",
 		RoutePath:   "/proc/net/ipv6_route",
+		Lifetimes:   netx.PreferredLifetimes,
 	}
 }
 
@@ -153,6 +155,12 @@ func (d *Detector) IPv6(ctx context.Context, cfg Config, all bool) Result {
 				r.Code = "no_address"
 				res.Sources = append(res.Sources, r)
 				continue
+			}
+			if d.Lifetimes != nil {
+				lt := d.Lifetimes()
+				for i := range addrs {
+					addrs[i].Preferred = lt[addrs[i].Addr]
+				}
 			}
 			a, ok := netx.PickStable(addrs, iface)
 			if !ok {

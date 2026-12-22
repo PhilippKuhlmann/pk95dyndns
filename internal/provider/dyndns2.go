@@ -279,6 +279,7 @@ func newDuckDNS(b Bases) Provider { return &duckdns{base: b.get("duckdns", "http
 
 func (p *duckdns) Info() Info {
 	return Info{ID: "duckdns", Name: "DuckDNS", Families: bothFams, IPVersions: []string{"ipv4", "both"}, Combined: true,
+		NeedsIPv4:     true,
 		HostSuffix:    ".duckdns.org",
 		Help:          "Hostname vollständig angeben, z. B. beispiel.duckdns.org.",
 		DocsURL:       "https://www.duckdns.org/spec.jsp",
@@ -293,6 +294,10 @@ func (p *duckdns) Update(ctx context.Context, c *Client, r Request) Result {
 	sub := strings.TrimSuffix(r.Hostname, ".duckdns.org")
 	if sub == r.Hostname || strings.Contains(sub, ".") {
 		return Result{Class: ClassEntry, Code: "notfqdn", Message: "Der Hostname muss <name>.duckdns.org lauten."}
+	}
+	if r.IPv4 == "" { // DuckDNS would set the A record to the request's source address
+		return Result{Class: ClassTransient, Code: "no_ipv4", RetryAfter: 30 * time.Minute,
+			Message: "Ohne eigene öffentliche IPv4-Adresse würde DuckDNS die Adresse des Netzbetreibers eintragen. Neuer Versuch, sobald eine erkannt ist."}
 	}
 	q := url.Values{"domains": {sub}, "token": {r.Secrets["token"]}, "verbose": {"true"}, "ip": {r.IPv4}}
 	if r.IPv6 != "" {

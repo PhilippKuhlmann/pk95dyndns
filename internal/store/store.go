@@ -112,6 +112,12 @@ func Open(path string, box *secrets.Box) (*Store, error) {
 	return &Store{db: db, box: box}, nil
 }
 
+// SetReadOnly makes every write fail, as on a full or read-only disk (tests).
+func (s *Store) SetReadOnly(on bool) error {
+	_, err := s.db.Exec(fmt.Sprintf("PRAGMA query_only = %t", on))
+	return err
+}
+
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
@@ -168,5 +169,21 @@ func TestSourceTime(t *testing.T) {
 	res := d.IPv4(ctx, Config{Sources: []string{"http"}, Services: []string{srv.URL}}, true)
 	if len(res.Sources) != 1 || res.Sources[0].Code != "ok" || res.Sources[0].MS < 30 {
 		t.Fatalf("sources %+v", res.Sources)
+	}
+}
+
+// The detector hands the preferred lifetimes to the choice of the interface address.
+func TestIPv6RenewedPrefix(t *testing.T) {
+	d := detector(t)
+	if err := os.WriteFile(d.IfInet6Path, []byte("20010db8000000010000000000000010 02 40 00 00     eth0\n"+
+		"20010db8000000020000000000000010 02 40 00 00     eth0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.Lifetimes = func() map[netip.Addr]uint32 {
+		return map[netip.Addr]uint32{netip.MustParseAddr("2001:db8:0:1::10"): 600, netip.MustParseAddr("2001:db8:0:2::10"): 14400}
+	}
+	res := d.IPv6(ctx, Config{Sources: []string{"interface"}, Interface: "eth0"}, false)
+	if res.Address != "2001:db8:0:2::10" || res.Prefix != "2001:db8:0:2::/64" {
+		t.Fatalf("%+v", res)
 	}
 }

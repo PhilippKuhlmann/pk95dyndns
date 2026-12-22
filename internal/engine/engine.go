@@ -113,7 +113,8 @@ type Engine struct {
 	nextCheck   int64
 	pausedUntil time.Time
 	dnsMismatch map[int64]int
-	dnsRepeats  map[int64]dnsRepeat // persisted as "dns_repeats"
+	dnsRepeats  map[int64]dnsRepeat   // persisted as "dns_repeats"
+	unsaved     map[int64]store.Entry // results the database did not take: used until a save works
 	lastPrune   time.Time
 
 	wake chan struct{}
@@ -138,7 +139,7 @@ func New(o Options) (*Engine, error) {
 	e := &Engine{
 		st: o.Store, providers: provider.ByID(o.Providers), client: o.Client, det: o.Detector, ev: o.Events,
 		red: o.Redactor, now: o.Now, sleep: o.Sleep, resolver: o.Resolver, fritzHTTP: o.FritzHTTP,
-		AccountSpacing: accountSpacing, dnsMismatch: map[int64]int{}, dnsRepeats: map[int64]dnsRepeat{}, wake: make(chan struct{}, 1),
+		AccountSpacing: accountSpacing, dnsMismatch: map[int64]int{}, dnsRepeats: map[int64]dnsRepeat{}, unsaved: map[int64]store.Entry{}, wake: make(chan struct{}, 1),
 	}
 	if e.now == nil {
 		e.now = time.Now
@@ -624,8 +625,32 @@ func (e *Engine) processEntry(ctx context.Context, s config.Settings, en *store.
 	now := e.now()
 	nowMS := now.UnixMilli()
 	save := func() {
-		if _, err := e.st.SaveEntryRuntime(en); err != nil {
-			slog.Error("entry cannot be saved", "entry", en.ID, "error", err)
+		_, err := e.st.SaveEntryRuntime(en)
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if err != nil {
+			// Keep the result: without it the next check would send the same address again.
+			if _, known := e.unsaved[en.ID]; !known {
+				slog.Error("entry cannot be saved", "entry", en.ID, "error", err)
+			}
+			e.unsaved[en.ID] = *en
+			return
+		}
+		delete(e.unsaved, en.ID) // saved, or edited in the meantime (the edit wins)
+	}
+	e.mu.Lock()
+	kept, unsaved := e.unsaved[en.ID]
+	e.mu.Unlock()
+	if unsaved {
+		if kept.UpdatedAt == en.UpdatedAt { // not edited since: the database is behind, not the entry
+			opts := en.Options
+			*en = kept
+			en.Options = opts
+			save() // try again
+		} else {
+			e.mu.Lock()
+			delete(e.unsaved, en.ID)
+			e.mu.Unlock()
 		}
 	}
 	if !en.Enabled {
@@ -663,6 +688,13 @@ func (e *Engine) processEntry(ctx context.Context, s config.Settings, en *store.
 	send4, send6 := want4 && t4 != "", want6 && t6 != ""
 	if !send4 && !send6 {
 		return // nothing known yet for the families this entry needs
+	}
+	keep4 := "" // the published IPv4 for a provider that cannot leave it out
+	if want4 && !send4 && p.Info().NeedsIPv4 {
+		if en.LastIPv4 == "" {
+			return // nothing to keep yet: wait for an IPv4
+		}
+		keep4 = en.LastIPv4
 	}
 	changed := (send4 && t4 != en.LastIPv4) || (send6 && t6 != en.LastIPv6)
 	refresh := en.LastUpdateAt == 0 ||
@@ -704,6 +736,8 @@ func (e *Engine) processEntry(ctx context.Context, s config.Settings, en *store.
 		req.IPv4 = t4
 		olds, news = append(olds, en.LastIPv4), append(news, t4)
 		family = "ipv4"
+	} else if keep4 != "" {
+		req.IPv4 = keep4 // unchanged, not part of this update
 	}
 	if send6 {
 		req.IPv6 = t6

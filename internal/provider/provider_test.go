@@ -533,3 +533,59 @@ func TestRegistryComplete(t *testing.T) {
 		}
 	}
 }
+
+// Without an IPv4 DuckDNS would publish the request's source address: no request is sent.
+func TestDuckDNSWithoutIPv4(t *testing.T) {
+	m := newMock(t, false, text("OK"))
+	res := newDuckDNS(Bases{"duckdns": m.srv.URL}).Update(ctx, m.client(), Request{Hostname: "home.duckdns.org",
+		IPv6: "2001:db8::10", Secrets: map[string]string{"token": "tok-123456"}})
+	if res.Class != ClassTransient || res.Code != "no_ipv4" || len(m.requests()) != 0 {
+		t.Fatalf("%+v, %d requests", res, len(m.requests()))
+	}
+	if !newDuckDNS(Bases{}).Info().NeedsIPv4 {
+		t.Error("DuckDNS does not say it needs an IPv4")
+	}
+}
+
+// A web page in front of the service (maintenance, firewall) is not a rejection of the
+// credentials: it is tried again later. A real rejection still blocks.
+func TestWebPageIsNoBadAuth(t *testing.T) {
+	page := "<!DOCTYPE html>\n<html><head><title>Wartung</title></head><body>Bald wieder da.</body></html>"
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		auth   bool
+		class  Class
+	}{
+		{"maintenance page 403", 403, page, false, ClassTransient},
+		{"maintenance page 401", 401, "<html><body>maintenance</body></html>", false, ClassTransient},
+		{"basic auth page", 401, page, true, ClassAuth},
+		{"empty 401", 401, "", false, ClassAuth},
+		{"badauth", 401, "badauth", false, ClassAuth},
+		{"text 403", 403, "forbidden", false, ClassAuth},
+	} {
+		m := newMock(t, false, func(w http.ResponseWriter, _ recorded) {
+			if tc.auth {
+				w.Header().Set("WWW-Authenticate", `Basic realm="dyndns"`)
+			}
+			w.WriteHeader(tc.status)
+			fmt.Fprint(w, tc.body)
+		})
+		p := Registry(Bases{"dyndns2": m.srv.URL})
+		var dd Provider
+		for _, x := range p {
+			if x.Info().ID == "dyndns2" {
+				dd = x
+			}
+		}
+		res := dd.Update(ctx, m.client(), Request{Hostname: "home.example.com", IPv4: "203.0.113.10",
+			Config: map[string]string{"server": m.srv.URL + "/nic/update", "username": "u"}, Secrets: map[string]string{"password": "p"}})
+		if res.Class != tc.class {
+			t.Errorf("%s: %+v", tc.name, res)
+		}
+		if tc.class == ClassTransient && res.RetryAfter < 30*time.Minute {
+			t.Errorf("%s: retry after %v", tc.name, res.RetryAfter)
+		}
+	}
+}

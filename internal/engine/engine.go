@@ -37,6 +37,7 @@ const (
 	backupResumeAfter = 10 * time.Minute
 	maxHistoryRows    = 20000
 	dnsMismatchChecks = 3
+	dnsMaxRepeats     = 2 // repeats of the same address the public DNS never confirms
 )
 
 // backoff is the wait after the n-th transient failure in a row.
@@ -112,6 +113,7 @@ type Engine struct {
 	nextCheck   int64
 	pausedUntil time.Time
 	dnsMismatch map[int64]int
+	dnsRepeats  map[int64]dnsRepeat // persisted as "dns_repeats"
 	lastPrune   time.Time
 
 	wake chan struct{}
@@ -136,7 +138,7 @@ func New(o Options) (*Engine, error) {
 	e := &Engine{
 		st: o.Store, providers: provider.ByID(o.Providers), client: o.Client, det: o.Detector, ev: o.Events,
 		red: o.Redactor, now: o.Now, sleep: o.Sleep, resolver: o.Resolver, fritzHTTP: o.FritzHTTP,
-		AccountSpacing: accountSpacing, dnsMismatch: map[int64]int{}, wake: make(chan struct{}, 1),
+		AccountSpacing: accountSpacing, dnsMismatch: map[int64]int{}, dnsRepeats: map[int64]dnsRepeat{}, wake: make(chan struct{}, 1),
 	}
 	if e.now == nil {
 		e.now = time.Now
@@ -174,6 +176,10 @@ func New(o Options) (*Engine, error) {
 	if pw, err := e.st.GetSecret("fritzbox_password"); err == nil {
 		e.red.Add(pw)
 	}
+	if _, err := e.st.GetJSON("dns_repeats", &e.dnsRepeats); err != nil {
+		return nil, err
+	}
+	e.releaseRepeatBlocks()
 	return e, nil
 }
 
@@ -853,7 +859,9 @@ func (e *Engine) providerName(id string) string {
 }
 
 // dnsStale reports whether public DNS disagreed with the stored addresses for more than
-// dnsMismatchChecks checks in a row.
+// dnsMismatchChecks checks in a row. The same address is repeated at most dnsMaxRepeats times:
+// an answer that never matches (a proxying provider, a resolver that rewrites) would otherwise
+// send it every few checks, until the provider or the daily limit stops the entry.
 func (e *Engine) dnsStale(ctx context.Context, en *store.Entry, send4 bool, t4 string, send6 bool, t6 string) bool {
 	match := func(network, want string) bool {
 		c, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -870,18 +878,103 @@ func (e *Engine) dnsStale(ctx context.Context, en *store.Entry, send4 bool, t4 s
 		return false
 	}
 	ok := (!send4 || match("ip4", t4)) && (!send6 || match("ip6", t6))
+	target := t4 + "|" + t6
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if ok {
 		delete(e.dnsMismatch, en.ID)
+		if _, found := e.dnsRepeats[en.ID]; found {
+			delete(e.dnsRepeats, en.ID)
+			e.saveRepeats()
+		}
 		return false
 	}
 	e.dnsMismatch[en.ID]++
-	if e.dnsMismatch[en.ID] > dnsMismatchChecks {
-		delete(e.dnsMismatch, en.ID)
-		return true
+	if e.dnsMismatch[en.ID] <= dnsMismatchChecks {
+		return false
 	}
-	return false
+	delete(e.dnsMismatch, en.ID)
+	r := e.dnsRepeats[en.ID]
+	if r.Target != target { // another address: its own repeats
+		r = dnsRepeat{Target: target}
+	}
+	if r.Repeats >= dnsMaxRepeats {
+		if !r.Held {
+			r.Held = true
+			e.dnsRepeats[en.ID] = r
+			e.saveRepeats()
+			slog.Warn("public DNS keeps another address: not repeating the update", "entry", en.ID, "host", en.Hostname)
+		}
+		return false
+	}
+	r.Repeats++
+	e.dnsRepeats[en.ID] = r
+	e.saveRepeats()
+	return true
+}
+
+// dnsRepeat counts the updates the DNS check repeated for one target ("ipv4|ipv6").
+type dnsRepeat struct {
+	Target  string `json:"target"`
+	Repeats int    `json:"repeats"`
+	Held    bool   `json:"held"` // the DNS still differs after the last repeat: no more repeats
+}
+
+// saveRepeats persists dnsRepeats (caller holds mu).
+func (e *Engine) saveRepeats() {
+	if err := e.st.SetJSON("dns_repeats", e.dnsRepeats); err != nil {
+		slog.Error("DNS check state cannot be saved", "error", err)
+	}
+}
+
+// DNSHeld returns the entries whose address the DNS check no longer repeats because the
+// public DNS keeps answering with another one.
+func (e *Engine) DNSHeld() map[int64]bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	out := map[int64]bool{}
+	for id, r := range e.dnsRepeats {
+		if r.Held {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+// releaseRepeatBlocks releases entries that the daily limit stopped because the DNS check kept
+// repeating the same address (before v1.7): most of their last updates are such repeats. They
+// continue normally; the repeats no longer count against the limit.
+func (e *Engine) releaseRepeatBlocks() {
+	entries, err := e.st.Entries(store.EntryFilter{})
+	if err != nil {
+		slog.Error("entries cannot be read", "error", err)
+		return
+	}
+	for _, en := range entries {
+		if en.State != "blocked" || en.BlockReason != "limit" {
+			continue
+		}
+		items, err := e.st.History(store.HistoryFilter{EntryID: en.ID, Kind: "update", Limit: 50})
+		if err != nil || len(items) == 0 {
+			continue
+		}
+		repeats := 0
+		for _, h := range items {
+			if store.IsRepeat(h) {
+				repeats++
+			}
+		}
+		if repeats*2 < len(items) {
+			continue // stopped by real changes: stays as it is
+		}
+		en.State, en.BlockReason, en.LastError, en.FailCount, en.NextAttemptAt = "pending", "", "", 0, 0
+		en.FailedNotified, en.FailedSince = false, 0
+		if saved, err := e.st.SaveEntryRuntime(en); err != nil || !saved {
+			slog.Error("entry cannot be released", "entry", en.ID, "error", err)
+			continue
+		}
+		slog.Info("entry released: it was stopped by repeated updates of the same address", "entry", en.ID, "host", en.Hostname)
+	}
 }
 
 // publicResolver asks a public resolver, not the LAN's (which might answer from a local zone).

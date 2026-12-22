@@ -618,12 +618,19 @@ func (s *Store) PruneHistory(before int64, maxRows int) error {
 	return err
 }
 
-// CountUpdates returns the number of update requests for an entry since a time.
+// CountUpdates returns the number of update requests for an entry since a time that count
+// against the daily limit: all but the repeats of the same address (IsRepeat), which the engine
+// limits itself.
 func (s *Store) CountUpdates(entryID, since int64) (int, error) {
 	var n int
-	err := s.db.QueryRow("SELECT count(*) FROM history WHERE kind = 'update' AND entry_id = ? AND at >= ?", entryID, since).Scan(&n)
+	err := s.db.QueryRow(`SELECT count(*) FROM history WHERE kind = 'update' AND entry_id = ? AND at >= ?
+		AND NOT (trigger = 'forced' AND old_ip = new_ip)`, entryID, since).Scan(&n)
 	return n, err
 }
+
+// IsRepeat reports whether an update sent an unchanged address without being asked to (the DNS
+// check or the weekly refresh; trigger "forced").
+func IsRepeat(h HistoryItem) bool { return h.Trigger == "forced" && h.OldIP == h.NewIP }
 
 // UpdateStats returns successful and failed update requests since a time.
 func (s *Store) UpdateStats(since int64) (ok, failed int, err error) {

@@ -831,8 +831,13 @@ func (a *API) overview() (*overview, error) {
 				fmt.Sprintf("Konto „%s“: %s", acc.Name, acc.StateMessage)})
 		}
 	}
+	held := a.d.Engine.DNSHeld()
 	for _, en := range entries {
 		switch {
+		case held[en.ID] && en.State == "ok" && en.Enabled:
+			o.warnings = append(o.warnings, warning{"warning", "dns_differs", fmt.Sprintf("Eintrag „%s“: Im öffentlichen DNS "+
+				"steht dauerhaft eine andere Adresse, etwa weil der Anbieter die Anfragen über einen Proxy leitet. Die Adresse "+
+				"wird deshalb nicht immer wieder gesendet; ändert sie sich, wird sie wie immer aktualisiert.", en.Hostname)})
 		case en.State == "blocked" && en.BlockReason != "badauth":
 			o.warnings = append(o.warnings, warning{"critical", "blocked", fmt.Sprintf("Eintrag „%s“: %s", en.Hostname, en.LastError)})
 		case en.State == "retrying" && en.FailCount >= 3:

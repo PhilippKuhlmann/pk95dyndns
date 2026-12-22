@@ -34,7 +34,7 @@
                     </div>
                     <label class="mt-1 inline-flex items-start gap-2">
                         <input type="checkbox" class="{{cls "checkbox"}}" x-model="s.dns_verify">
-                        <span class="text-sm text-gray-700 dark:text-gray-300">Im DNS nachsehen<span class="block text-xs text-gray-500 dark:text-gray-400">Fragt die Namen über einen öffentlichen Resolver ab und aktualisiert neu, wenn dort länger eine andere Adresse steht (z. B. von Hand geändert).</span></span>
+                        <span class="text-sm text-gray-700 dark:text-gray-300">Im DNS nachsehen<span class="block text-xs text-gray-500 dark:text-gray-400">Fragt die Namen über einen öffentlichen Resolver ab und aktualisiert neu, wenn dort länger eine andere Adresse steht (z. B. von Hand geändert). Dieselbe Adresse wird höchstens zweimal erneut gesendet.</span></span>
                     </label>
                     <div><button type="submit" class="{{cls "btn"}}" x-bind:disabled="!!busy['save-check']">Speichern</button></div>
                 </form>

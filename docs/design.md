@@ -188,7 +188,10 @@ Timeouts: 5 s per source, at most 3 sources per family and check. All HTTP reque
 - Requests of one account run one after another, at least 2 s apart. Different accounts run in parallel (at most 4).
 - Optional DNS cross-check (setting `dns_verify`, default off): resolves the entry through a public resolver. If the
   answer differs from `last_ipv*` for more than 3 checks in a row (longer than any sensible TTL), the entry is updated
-  again. This catches records someone changed by hand.
+  again. This catches records someone changed by hand. The same address is repeated at most twice (from v1.7): if the
+  public DNS still differs after that (a provider that proxies the name, a rewriting resolver), the engine stops
+  repeating it, remembers that across restarts (kv `dns_repeats`) and the status shows the warning `dns_differs`. A
+  new address is sent as always, and a matching answer ends the hold.
 
 ### Both families in one request
 
@@ -223,7 +226,10 @@ a manual update does. After 3 transient failures in a row `dyndns.update.failed`
 
 Safety net: at most `max_updates_per_day` (default 48) requests per entry in 24 h. Above that the entry is `blocked`
 with reason `limit` and the message „Zu viele Aktualisierungen in 24 Stunden – bitte Einstellungen prüfen.“
-(this would only happen through a bug or a flapping IP).
+(this would only happen through a bug or a flapping IP). Repeats of an unchanged address that nobody asked for (DNS
+cross-check, weekly refresh; history trigger `forced` with `old_ip` = `new_ip`) do not count: the engine limits them
+itself, so they never stop real changes. At start, entries that the limit stopped mainly because of such repeats
+(before v1.7) are released.
 
 ## 6. Providers
 

@@ -98,7 +98,7 @@ Containers.
 ```yaml
 services:
   dyndns:
-    image: ghcr.io/philippkuhlmann/pk95-dyndns:1.7.1
+    image: ghcr.io/philippkuhlmann/pk95-dyndns:1.8.0
     container_name: pk95-dyndns
     restart: unless-stopped
     # Host network: no "ports:" needed, the API listens directly on the host.
@@ -161,7 +161,7 @@ docker compose start
 
 ## Eigenständig mit Oberfläche
 
-Mit `PK95_UI_PASSWORD` (oder `PK95_UI_PASSWORD_HASH`) bringt PK95 DynDNS eigene Seiten im Design von PK95 Core mit:
+Mit `PK95_UI_PASSWORD` (oder `PK95_UI_PASSWORD_HASH`) bringt PK95 DynDNS eigene Seiten im PK95 Design mit:
 Übersicht, Einträge, Konten, Verlauf und Einstellungen wie in Core, hell und dunkel, vom Telefon bis zum Desktop. Die
 Anmeldung gilt für einen Benutzer (Vorgabe `admin`); nach 8 Fehlversuchen in 10 Minuten wartet sie. Zugangsdaten der
 Anbieter lassen sich nur setzen, nie anzeigen. Ohne diese Variablen gibt es keine Seiten, auch nicht unter Core, und
@@ -181,7 +181,7 @@ Sie gelten nur für genau diese Adresse.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/account-dark.png">
-  <img alt="PK95 DynDNS eigenständig: Passkeys mit Liste, Anbieter und letzter Nutzung" src="docs/screenshots/account-light.png">
+  <img alt="PK95 DynDNS eigenständig: Passkeys anlegen und entfernen" src="docs/screenshots/account-light.png">
 </picture>
 
 *Anmeldung und Passkeys: wie in PK95 Core.*
@@ -211,7 +211,7 @@ Sie gelten nur für genau diese Adresse.
 echo "PK95_UI_PASSWORD=$(openssl rand -base64 18)" > .env
 docker run -d --name pk95-dyndns --restart unless-stopped --network host --env-file .env \
   -e PK95DYNDNS_LISTEN=0.0.0.0:8470 -e TZ=Europe/Berlin \
-  -v pk95dyndns_data:/var/lib/pk95dyndns ghcr.io/philippkuhlmann/pk95-dyndns:1.7.1
+  -v pk95dyndns_data:/var/lib/pk95dyndns ghcr.io/philippkuhlmann/pk95-dyndns:1.8.0
 cat .env
 ```
 
@@ -222,7 +222,7 @@ Danach `http://<Host>:8470` öffnen und mit `admin` und dem Passwort aus `.env` 
 ```yaml
 services:
   dyndns:
-    image: ghcr.io/philippkuhlmann/pk95-dyndns:1.7.1
+    image: ghcr.io/philippkuhlmann/pk95-dyndns:1.8.0
     container_name: pk95-dyndns
     restart: unless-stopped
     network_mode: host
@@ -259,7 +259,7 @@ nötig und erreicht den Browser nie; mit Token bleibt `/api/` für Skripte offen
 Zum Ausprobieren ohne Router, Anbieter und Zugangsdaten:
 
 ```bash
-docker run --rm -p 8470:8470 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-dyndns:1.7.1
+docker run --rm -p 8470:8470 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-dyndns:1.8.0
 ```
 
 Dann `http://localhost:8470` öffnen und mit Benutzer `demo`, Passwort `pk95-demo-2026` anmelden (die
@@ -316,13 +316,13 @@ laufen gegen nachgebaute Anbieter, nie gegen echte. Ein Tag `vX.Y.Z` baut das Im
 Aufbau und Entscheidungen: [docs/design.md](docs/design.md), API: [docs/api.md](docs/api.md), noch offene Abnahme
 mit echten Konten: [docs/funktionen.md](docs/funktionen.md#abnahme-mit-echten-konten).
 
-Die Oberfläche nutzt das UI-Kit aus PK95 Core: `internal/ui/web/ui/` ist eine unveränderte Kopie von `ui-kit/dist`
-(derzeit v1.42.1, von den Grafiken der Anmeldeseite in `plans/` nur die von DynDNS), eingebettet per `go:embed`. Aktualisieren:
+Die Oberfläche nutzt das PK95 Design: `internal/ui/web/ui/` ist eine unveränderte Kopie des Pakets `ui/` aus
+`~/code/pk95design` (von den Logos und Zeichnungen nur die von DynDNS), eingebettet per `go:embed`. Was nur DynDNS
+macht, steht in `internal/ui/web/static/`. Aktualisieren:
 
 ```bash
-rm -rf internal/ui/web/ui && mkdir internal/ui/web/ui
-git -C ~/code/PK95Core archive v1.42.1 ui-kit/dist ':!ui-kit/dist/plans' | tar -x --strip-components=2 -C internal/ui/web/ui
-git -C ~/code/PK95Core archive v1.42.1 ui-kit/dist/plans/dyndns.svg ui-kit/dist/plans/dyndns-dark.svg | tar -x --strip-components=2 -C internal/ui/web/ui
+rsync -a --delete ~/code/pk95design/ui/ internal/ui/web/ui/
+find internal/ui/web/ui/logos internal/ui/web/ui/plans -type f ! -name 'dyndns*' -delete
 ```
 
 ## Lizenz

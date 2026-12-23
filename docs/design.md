@@ -355,12 +355,22 @@ Without that token only `/core/health` answers. Notifications only go to the log
 **Own web UI (from v1.1, optional).** With `PK95_UI_PASSWORD` or `PK95_UI_PASSWORD_HASH` (bcrypt) set,
 `internal/ui` wraps the API handler; without them `main` serves the API exactly as before, under Core too.
 
-- Design: the UI kit of PK95 Core (`ui-kit/dist`, copied unchanged to `internal/ui/web/ui`, served under `/ui/`)
-  with Alpine.js. The pages mirror Core's DynDNS module (titles, texts, columns, order); `web/app.js` holds the page
-  logic, `web/templates` the Go templates converted from Core's Blade views.
-- Login page (from v1.6): from 1024 px on the kit's animated drawing next to the card, `/ui/plans/dyndns.svg` or
-  `dyndns-dark.svg` by theme; narrower pages show (and load) the card alone. Served without a login as
-  `image/svg+xml`, styles are inside the file, the CSP is unchanged. The drawings of the other apps are not shipped.
+- Design (from v1.8): PK95 Design, the package `ui/` of `~/code/pk95design` copied unchanged to
+  `internal/ui/web/ui` (only DynDNS's logo and drawing), served under `/ui/`; built like PK95 Time. The pages
+  render on the server (`web/templates`, `pages.go`) from the API, called in-process with the session (`u.get`);
+  `web/static/dyndns.js` (plain JS) does what only DynDNS does: the entry and account dialogs with the provider's
+  fields, row actions, filters in the address, the settings forms, passkeys. After an action and every 30 to 60 s
+  it reloads the page part `[data-page]` (swap), but never while a dialog is open, a form has unsaved input or a
+  field has the focus; a lost connection shows the design's notice, an expired sign-in with unsaved input a note
+  instead of the login. `web/static/dyndns.css` holds the few things no block covers. The pages link the files
+  with `?v=<version>` (kept a week), anything else revalidates by its ETag, so an update never shows old styles.
+  The pages mirror Core's DynDNS module (titles, texts, columns, order).
+- Error pages of the web interface in PK95 Design: 404 (a page that does not exist; /api, /core and /ui-api keep
+  JSON), 419 (a form that ran out, e.g. logging out with an old token), 429 (too many failed logins, the button
+  counts down), 403 and 500.
+- Login page (from v1.6): from 1024 px on the design's drawing next to the sheet, `/ui/plans/dyndns.svg` or
+  `dyndns-dark.svg` by theme; narrower pages show (and load) the sheet alone. Served without a login as
+  `image/svg+xml`, styles are inside the file.
 - Login as in Core: one user (`PK95_UI_USER`, default `admin`), constant-time comparison, every attempt counted before the check (a right password uses none), 8 failures per IP and per
   user name in 10 minutes, then 429; 800 ms pause after each failure. Behind a reverse proxy (from v1.5,
   `PK95_TRUSTED_PROXIES`, IPs or CIDRs, not under Core): if the peer is in the list, the address is the rightmost
@@ -396,7 +406,7 @@ Without that token only `/core/health` answers. Notifications only go to the log
   (`api.Trusted`, a context value no request can set). Every method other than GET needs the session's CSRF token
   in `X-CSRF-Token`. The API token never reaches the browser; `/api/` keeps asking for it.
 - Secrets stay write-only: the API only returns `{"set": true}`, the forms send a value only when one is typed.
-- Headers: CSP without inline scripts (`'unsafe-eval'` for Alpine), `frame-ancestors 'none'`, nosniff.
+- Headers: CSP without inline scripts (`script-src 'self'`), `frame-ancestors 'none'`, nosniff.
 
 **Demo mode (from v1.3, `PK95_DEMO=1`, read-only from v1.4, as in Core, `ui-kit/README.md` → Demo mode).** Ignored under
 Core. `main.setup` then builds the same engine, API and interface against fakes (`internal/demo`); nothing leaves

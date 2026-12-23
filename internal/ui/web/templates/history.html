@@ -48,7 +48,7 @@
                     <tr data-history-row="{{.Kind}}">
                         <td class="dd-nowrap">{{when .At}}</td>
                         <td data-label="Was">{{.KindLabel}}{{if .Hostname}} <span class="pk-mono">{{.Hostname}}</span>{{end}}{{if .Meta}}<small>{{.Meta}}</small>{{end}}</td>
-                        <td data-label="Adresse" class="pk-mono dd-break">{{if .OldIP}}{{.OldIP}}{{end}}{{if .NewIP}}{{if .OldIP}}<br>→ {{end}}{{.NewIP}}{{end}}{{if and (not .OldIP) (not .NewIP)}}–{{end}}</td>
+                        <td data-label="Adresse" class="pk-mono">{{if .OldIP}}<span class="dd-addr">{{addr .OldIP}}</span>{{end}}{{if .NewIP}}{{if .OldIP}}<br>{{end}}<span class="dd-addr">{{if .OldIP}}→&nbsp;{{end}}{{addr .NewIP}}</span>{{end}}{{if and (not .OldIP) (not .NewIP)}}–{{end}}</td>
                         <td data-label="Ergebnis"><span class="pk-badge{{with .Result.Tone}} pk-badge--{{.}}{{end}}" data-result="{{.ResultKey}}">{{.Result.Text}}</span>{{if .Code}} <span class="pk-mono pk-muted">{{.Code}}</span>{{end}}{{if .Message}}<small>{{.Message}}</small>{{end}}</td>
                     </tr>
                     {{- end}}

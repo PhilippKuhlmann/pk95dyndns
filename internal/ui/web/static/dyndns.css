@@ -1,6 +1,5 @@
 /*
  * PK95 DynDNS: the little the PK95 Design blocks leave to the app. Colours only via var(--pk-…).
- * The places marked "missing block" are on the list for PK95 Design.
  */
 
 /* Spacing between the parts of a panel, around content of a flush panel, narrow cards */
@@ -12,20 +11,17 @@
 /* the filters above a table: as many side by side as fit, one below the other on a phone */
 .dd-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 16rem)); align-items: center; gap: var(--pk-space-2); flex: 1 1 auto; min-width: 0; }
 @media (max-width: 639px) { .dd-filters { grid-template-columns: minmax(0, 1fr); width: 100%; } }
-.dd-break { overflow-wrap: anywhere; }
+/* an address breaks only when there is really no room: break-word keeps its full width as the
+   column's minimum, so a table never squeezes it (anywhere would allow one character) */
+.dd-addr { overflow-wrap: break-word; }
+/* small lines under a name or state wrap before an address has to: they claim at most 16rem */
+@media (min-width: 640px) { .dd-cap { display: block; max-width: 16rem; } }
+/* from 1280 px a table has room for whole addresses; below, an IPv6 address breaks only after a
+   colon ({{addr}}), an IPv4 address never */
+@media (min-width: 1280px) { .pk-table .dd-addr { white-space: nowrap; } .pk-table .dd-addr wbr { display: none; } }
+/* a less important column, hidden where a table would otherwise scroll (still a row of the phone card) */
+@media (min-width: 640px) and (max-width: 1099px) { .dd-wide { display: none; } }
+/* the address of a family on the overview: its own line in the card, beside its copy button */
+.dd-ip { margin: var(--pk-space-1) 0 var(--pk-space-2); font-size: var(--pk-text-section); overflow-wrap: break-word; }
 .dd-fixed { min-height: 42px; display: flex; align-items: center; margin: 0; }
 .dd-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
-
-/* missing block: an input with a fixed ending, e.g. "home" + ".duckdns.org" */
-.dd-suffix { display: flex; align-items: stretch; }
-.dd-suffix > .pk-input { flex: 1 1 auto; min-width: 0; }
-.dd-suffix > .pk-input:has(+ span:not([hidden])) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.dd-suffix > span { display: flex; align-items: center; padding: 0 12px; border: 1px solid var(--pk-field-line); border-left: 0;
-  border-radius: 0 var(--pk-radius) var(--pk-radius) 0; background: var(--pk-panel-2); color: var(--pk-muted); white-space: nowrap; }
-
-/* missing block: an ordered list with up and down (the sources of an address) */
-.dd-order { list-style: none; margin: 0; padding: 0; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
-.dd-order > li { display: flex; align-items: center; justify-content: space-between; gap: var(--pk-space-3); padding: var(--pk-space-2) var(--pk-space-3); }
-.dd-order > li + li { border-top: 1px solid var(--pk-line-soft); }
-.dd-order [data-pos]:not(:empty) { margin-right: 6px; color: var(--pk-muted); }
-.dd-up .pk-icon { transform: rotate(180deg); } /* missing: an icon "chevron-up" */

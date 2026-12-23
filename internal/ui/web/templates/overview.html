@@ -29,8 +29,8 @@
         {{- range $d.Families}}
         <section class="pk-panel" data-ip="{{.Key}}">
             <div class="pk-panel__head"><h2 class="pk-panel__title">{{.Title}}</h2><span class="pk-badge{{with .State.Tone}} pk-badge--{{.}}{{end}}" data-ip-state>{{.State.Text}}</span></div>
+            <p class="dd-ip" data-address>{{if .Address}}{{template "copy" (dict "Value" .Address "Mono" true)}}{{else}}<span class="pk-muted">Keine Adresse</span>{{end}}</p>
             <dl class="pk-kv">
-                <div><dt>Adresse</dt><dd>{{if .Address}}{{template "copy" (dict "Value" .Address "Mono" true)}}{{else}}<span class="pk-muted">–</span>{{end}}</dd></div>
                 {{- if .Prefix}}<div><dt>Präfix</dt><dd class="pk-mono" data-prefix>{{.Prefix}}</dd></div>{{end}}
                 <div><dt>Quelle</dt><dd>{{if .Source}}{{.Source}}{{else}}<span class="pk-muted">–</span>{{end}}</dd></div>
                 {{- if .Since}}<div><dt>Unverändert seit</dt><dd data-pk-tip="{{when .Since}}" tabindex="0">{{ago .Since}}</dd></div>{{end}}

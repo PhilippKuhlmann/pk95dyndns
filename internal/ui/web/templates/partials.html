@@ -23,7 +23,7 @@
 
 {{/* a value with its copy button: dict "Value" "Mono" */}}
 {{define "copy"}}
-<span class="pk-copyvalue"><span{{if .Mono}} class="pk-mono"{{end}}>{{.Value}}</span><button type="button" class="pk-iconbtn" data-pk-copy="{{.Value}}" data-pk-tip="Kopieren" aria-label="{{.Value}} kopieren">{{icon "copy"}}</button></span>
+<span class="pk-copyvalue"><span{{if .Mono}} class="pk-mono"{{end}}>{{addr .Value}}</span><button type="button" class="pk-iconbtn" data-pk-copy="{{.Value}}" data-pk-tip="Kopieren" aria-label="{{.Value}} kopieren">{{icon "copy"}}</button></span>
 {{end}}
 
 {{/* the error of a field, filled by dyndns.js from a 422 answer: the field's name */}}

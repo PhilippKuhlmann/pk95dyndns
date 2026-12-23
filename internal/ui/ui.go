@@ -474,6 +474,10 @@ func (u *UI) funcs(icons map[string]bool) template.FuncMap {
 		},
 		"when": when,
 		"ago":  func(ms int64) string { return ago(ms, u.c.Now()) },
+		// addr: an address that may break only after a colon (IPv6 groups), never inside a number
+		"addr": func(s string) template.HTML {
+			return template.HTML(strings.ReplaceAll(template.HTMLEscapeString(s), ":", ":<wbr>"))
+		},
 		"json": func(v any) (string, error) {
 			b, err := json.Marshal(v)
 			return string(b), err

@@ -45,6 +45,7 @@
 .pk .pk-iconbtn:hover { background: var(--pk-hover); color: var(--pk-ink); }
 .pk .pk-iconbtn--red:hover { color: var(--pk-red-text); }
 .pk-iconbtn .pk-icon { width: 16px; height: 16px; }
+.pk .pk-iconbtn:is(:disabled, [aria-disabled="true"]) { opacity: .4; background: transparent; color: var(--pk-muted); cursor: default; }
 .pk-iconbtn--bar { width: 40px; height: 40px; }
 .pk-iconbtn--bar .pk-icon { width: 24px; height: 24px; }
 /* Hell/Dunkel-Knopf: erst Mond, dann Sonne. Zu sehen ist, wohin der Klick führt. */
@@ -202,6 +203,11 @@ textarea.pk-input { display: block; min-height: 84px; max-height: 50dvh; resize:
 /* Feld mit Knopf daneben, zum Beispiel "Prüfen". Auf schmalem Platz rutscht der Knopf darunter. */
 .pk-inputrow { display: flex; flex-wrap: wrap; gap: var(--pk-space-2); }
 .pk-inputrow > :first-child { flex: 1 1 200px; min-width: 0; }
+/* Feld mit fester Endung: <input> und <span>, ohne Endung ist der span hidden */
+.pk-suffix { display: flex; align-items: stretch; }
+.pk-suffix > .pk-input { flex: 1 1 auto; min-width: 0; }
+.pk-suffix > .pk-input:has(+ span:not([hidden])) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.pk-suffix > span:not([hidden]) { display: flex; align-items: center; padding: 0 12px; border: 1px solid var(--pk-field-line); border-left: 0; border-radius: 0 var(--pk-radius) var(--pk-radius) 0; background: var(--pk-panel-2); color: var(--pk-muted); white-space: nowrap; }
 .pk-search { position: relative; display: block; width: 100%; max-width: 288px; }
 .pk-search .pk-icon { position: absolute; left: 10px; top: 50%; width: 16px; height: 16px; margin-top: -8px; stroke-width: 2; color: var(--pk-muted); pointer-events: none; }
 .pk .pk-search .pk-input { min-height: 38px; padding: 6px 12px 6px 34px; font-size: var(--pk-text); }
@@ -303,6 +309,11 @@ textarea.pk-input { display: block; min-height: 84px; max-height: 50dvh; resize:
 .pk-setting { display: flex; align-items: center; justify-content: space-between; gap: var(--pk-space-5); padding: var(--pk-space-3) 0; border-top: 1px solid var(--pk-line-soft); }
 .pk-setting:first-of-type { border-top: 0; }
 .pk-setting small { display: block; color: var(--pk-muted); font-size: var(--pk-text-small); }
+/* Reihenfolge: Liste, deren Zeilen mit zwei Knöpfen nach oben und unten rücken */
+.pk-order { list-style: none; margin: 0; padding: 0; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
+.pk-order > li { display: flex; align-items: center; justify-content: space-between; gap: var(--pk-space-3); padding: var(--pk-space-2) var(--pk-space-3); }
+.pk-order > li + li { border-top: 1px solid var(--pk-line-soft); }
+.pk-order__pos:not(:empty) { margin-right: 6px; color: var(--pk-muted); }
 
 /* ---- Umschalter und Reiter ---- */
 .pk-segments { display: inline-flex; max-width: 100%; padding: 2px; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: var(--pk-panel); overflow-x: auto; }

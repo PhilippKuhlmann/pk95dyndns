@@ -273,7 +273,7 @@
             const id = idPrefix + '-' + f.key;
             const has = Object.prototype.hasOwnProperty.call(values || {}, f.key);
             const value = has ? values[f.key] : (f.default ?? '');
-            const field = document.createElement(f.type === 'bool' ? 'div' : 'div');
+            const field = document.createElement('div');
             field.className = 'pk-field' + (f.type === 'bool' || f.type === 'text' ? ' pk-form__wide' : '');
             if (f.type === 'bool') {
                 const label = document.createElement('label');
@@ -774,11 +774,11 @@
                 for (const s of (r?.[fam]?.sources || [])) {
                     const tr = document.createElement('tr');
                     const tone = s.code === 'ok' ? 'green' : s.code === 'disagree' ? 'yellow' : 'red';
-                    tr.innerHTML = '<td></td><td data-label="Quelle"></td><td data-label="Adresse" class="pk-mono dd-break"></td>' +
+                    tr.innerHTML = '<td></td><td data-label="Quelle"></td><td data-label="Adresse" class="pk-mono"><span class="dd-addr"></span></td>' +
                         '<td data-label="Ergebnis"><span class="pk-state pk-state--' + tone + '"></span></td><td data-label="Zeit" class="pk-table__num"></td>';
                     tr.cells[0].textContent = name;
                     tr.cells[1].textContent = sourceName(s.id);
-                    tr.cells[2].textContent = s.address || '–';
+                    tr.cells[2].firstElementChild.textContent = s.address || '–';
                     tr.cells[3].firstElementChild.textContent = sourceCode(s.code || '');
                     tr.cells[4].textContent = (s.ms | 0) + ' ms';
                     body.append(tr);

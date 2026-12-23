@@ -2,9 +2,9 @@
    edit one. Same content as Core's DynDNS entries. entriesView */}}
 {{define "entry-state"}}
 <span class="pk-badge{{with .State.Tone}} pk-badge--{{.}}{{end}}" data-state="{{.StateCode}}">{{.State.Text}}</span>
-{{- if .BlockReason}}<small data-block-reason>{{.BlockReason}}</small>{{end}}
-{{- if .Error}}<small>{{.Error}}</small>{{end}}
-{{- if .NextAttempt}}<small>Nächster Versuch {{ago .NextAttempt}}</small>{{end}}
+{{- if .BlockReason}}<small class="dd-cap" data-block-reason>{{.BlockReason}}</small>{{end}}
+{{- if .Error}}<small class="dd-cap">{{.Error}}</small>{{end}}
+{{- if .NextAttempt}}<small class="dd-cap">Nächster Versuch {{ago .NextAttempt}}</small>{{end}}
 {{end}}
 
 {{define "content"}}
@@ -56,16 +56,16 @@
                     <th aria-sort="ascending"><button type="button">Name</button></th>
                     <th><button type="button">Adresse</button></th>
                     <th><button type="button">Status</button></th>
-                    <th class="pk-table__num"><button type="button">Aktualisiert</button></th>
+                    <th class="pk-table__num dd-wide"><button type="button">Aktualisiert</button></th>
                     <th><span class="pk-sr">Aktionen</span></th>
                 </tr></thead>
                 <tbody>
                     {{- range $d.Rows}}
                     <tr data-entry="{{.ID}}"{{if .Disabled}} class="pk-table__off"{{end}}>
-                        <td data-value="{{.Hostname}}"><span class="pk-mono">{{.Hostname}}</span><small>{{.Account}} · {{.Version}}</small></td>
-                        <td data-label="Adresse" class="pk-mono dd-break">{{range $i, $t := .Targets}}{{if $i}}<br>{{end}}{{$t}}{{else}}–{{end}}</td>
+                        <td data-value="{{.Hostname}}"><span class="pk-mono">{{.Hostname}}</span><small class="dd-cap">{{.Account}} · {{.Version}}</small></td>
+                        <td data-label="Adresse" class="pk-mono">{{range $i, $t := .Targets}}{{if $i}}<br>{{end}}<span class="dd-addr">{{addr $t}}</span>{{else}}–{{end}}</td>
                         <td data-label="Status" data-value="{{.State.Text}}">{{template "entry-state" .}}</td>
-                        <td data-label="Aktualisiert" class="pk-table__num" data-value="{{.LastUpdate}}">{{if .LastUpdate}}<span data-pk-tip="{{when .LastUpdate}}" tabindex="0">{{ago .LastUpdate}}</span>{{else}}noch nie{{end}}</td>
+                        <td data-label="Aktualisiert" class="pk-table__num dd-wide" data-value="{{.LastUpdate}}">{{if .LastUpdate}}<span data-pk-tip="{{when .LastUpdate}}" tabindex="0">{{ago .LastUpdate}}</span>{{else}}noch nie{{end}}</td>
                         <td class="pk-table__act">
                             {{- if .Blocked}}
                             <button type="button" class="pk-iconbtn" data-entry-reset="{{.ID}}" data-name="{{.Hostname}}" aria-label="Sperre von {{.Hostname}} zurücksetzen" data-pk-tip="Sperre zurücksetzen">{{icon "play"}}</button>
@@ -98,7 +98,7 @@
                 <div class="pk-note pk-note--red" role="alert" data-general hidden><div></div></div>
                 <div class="pk-field">
                     <label class="pk-label pk-label--required" for="en-host">Hostname</label>
-                    <div class="dd-suffix">{{/* missing block: an input with a fixed ending (dyndns.css) */}}
+                    <div class="pk-suffix">
                         <input class="pk-input pk-mono" id="en-host" name="hostname" type="text" maxlength="253" autocomplete="off" spellcheck="false" required>
                         <span class="pk-mono" data-suffix hidden></span>
                     </div>

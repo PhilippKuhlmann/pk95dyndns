@@ -76,12 +76,12 @@
             <form class="pk-form dd-gap" novalidate data-settings-form="{{$f.Key}}">
                 <fieldset class="pk-field pk-form__wide dd-fieldset">
                     <legend class="pk-label">Quellen</legend>
-                    <ol class="dd-order" data-sources="{{$f.Key}}">{{/* missing block: an ordered list with up and down (dyndns.css) */}}
+                    <ol class="pk-order" data-sources="{{$f.Key}}">
                         {{- range $f.Sources}}
                         <li data-source="{{.ID}}">
-                            <label class="pk-check"><input type="checkbox" value="{{.ID}}"{{if ge .Pos 0}} checked{{end}}><span><span data-pos></span>{{.Label}}</span></label>
+                            <label class="pk-check"><input type="checkbox" value="{{.ID}}"{{if ge .Pos 0}} checked{{end}}><span><span class="pk-order__pos" data-pos></span>{{.Label}}</span></label>
                             <span class="pk-actions">
-                                <button type="button" class="pk-iconbtn dd-up" data-move="-1" aria-label="{{.Label}} nach oben" data-pk-tip="Nach oben">{{icon "chevron-down"}}</button>
+                                <button type="button" class="pk-iconbtn" data-move="-1" aria-label="{{.Label}} nach oben" data-pk-tip="Nach oben">{{icon "chevron-up"}}</button>
                                 <button type="button" class="pk-iconbtn" data-move="1" aria-label="{{.Label}} nach unten" data-pk-tip="Nach unten">{{icon "chevron-down"}}</button>
                             </span>
                         </li>

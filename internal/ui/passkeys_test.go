@@ -643,7 +643,7 @@ func TestLoginPageOffersPasskeys(t *testing.T) {
 	c := newClient(t, e.u)
 	body := text(t, c.do("GET", "/login", ""))
 	for _, want := range []string{`name="remember" value="1"`, "Angemeldet bleiben", `autocomplete="username"`,
-		`x-data="pk95PasskeyLogin"`, "Mit Passkey anmelden", ">oder<"} {
+		"data-passkey-login", "Mit Passkey anmelden", ">oder<"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("login page without %q", want)
 		}
@@ -661,7 +661,7 @@ func TestLoginPageOffersPasskeys(t *testing.T) {
 	if strings.Contains(page, "data-demo-banner") {
 		t.Error("demo banner outside demo mode")
 	}
-	for _, want := range []string{`href="/account"`, `x-data="pk95Passkeys"`, "Passkey hinzufügen", "Zur Sicherheit: aktuelles Passwort"} {
+	for _, want := range []string{`href="/account"`, "data-passkeys", "Passkey hinzufügen", "Zur Sicherheit: aktuelles Passwort"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("/account without %q", want)
 		}

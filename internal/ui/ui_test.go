@@ -2,12 +2,14 @@ package ui
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -264,8 +266,10 @@ func TestLoginLimit(t *testing.T) {
 	// now even the right password waits
 	token := find(t, formToken, text(t, c.do("GET", "/login", "")))
 	res := c.do("POST", "/login", form("csrf_token", token, "username", "admin", "password", password))
-	if body := text(t, res); res.StatusCode != http.StatusTooManyRequests || !strings.Contains(body, msgTooMany) {
-		t.Fatalf("after %d failures: %d", loginMaxAttempts, res.StatusCode)
+	// the 429 page of PK95 Design, its button counts down the wait
+	if body := text(t, res); res.StatusCode != http.StatusTooManyRequests || !strings.Contains(body, "Zu viele Versuche") ||
+		!strings.Contains(body, `data-pk-wait="600"`) {
+		t.Fatalf("after %d failures: %d %s", loginMaxAttempts, res.StatusCode, body)
 	}
 }
 
@@ -283,7 +287,7 @@ func TestPagesAndAPI(t *testing.T) {
 		res := c.do("GET", p.Path, "")
 		body := text(t, res)
 		if res.StatusCode != 200 || !strings.Contains(body, "<title>"+p.Label+" · PK95 DynDNS</title>") ||
-			!strings.Contains(body, `data-page="`+p.Key+`"`) {
+			!strings.Contains(body, `href="`+p.Path+`" aria-current="page"`) || !strings.Contains(body, "data-page") {
 			t.Fatalf("%s: %d", p.Path, res.StatusCode)
 		}
 		if strings.Contains(body, apiToken) {
@@ -332,7 +336,8 @@ func TestLogout(t *testing.T) {
 	u := newUI(t, Config{Password: password})
 	c := newClient(t, u)
 	csrf := c.login("admin", password)
-	if res := c.do("POST", "/logout", form("csrf_token", "falsch")); res.StatusCode != http.StatusForbidden {
+	// a form that has run out: the 419 page of PK95 Design
+	if res := c.do("POST", "/logout", form("csrf_token", "falsch")); res.StatusCode != 419 || !strings.Contains(text(t, res), "Formular abgelaufen") {
 		t.Fatalf("logout without the token: %d", res.StatusCode)
 	}
 	if res := c.do("GET", "/", ""); res.StatusCode != 200 {
@@ -350,12 +355,18 @@ func TestLogout(t *testing.T) {
 func TestStatic(t *testing.T) {
 	u := newUI(t, Config{Password: password})
 	c := newClient(t, u)
-	for _, p := range []string{"/ui/pk95.css", "/ui/pk95.js", "/ui/theme.js", "/ui/icons.svg", "/static/app.js"} {
-		if res := c.do("GET", p, ""); res.StatusCode != 200 {
-			t.Errorf("%s: %d", p, res.StatusCode)
+	for _, p := range []string{"/ui/pk95-ui.js", "/ui/components.css", "/ui/tokens.css", "/ui/fonts.css", "/ui/theme.js", "/ui/icons.svg",
+		"/static/dyndns.js", "/static/dyndns.css"} {
+		res := c.do("GET", p, "")
+		if res.StatusCode != 200 || res.Header.Get("ETag") == "" || res.Header.Get("Cache-Control") != "no-cache" {
+			t.Errorf("%s: %d %v", p, res.StatusCode, res.Header)
+		}
+		// with the version of the page: kept a week
+		if res := c.do("GET", p+"?v="+u.c.Version, ""); res.Header.Get("Cache-Control") != "public, max-age=604800, immutable" {
+			t.Errorf("%s with the version: %v", p, res.Header)
 		}
 	}
-	for _, p := range []string{"/ui/", "/ui/fonts/"} {
+	for _, p := range []string{"/ui/", "/ui/fonts/", "/static/", "/ui/pk95.css", "/static/app.js"} {
 		if res := c.do("GET", p, ""); res.StatusCode != http.StatusNotFound {
 			t.Errorf("%s lists: %d", p, res.StatusCode)
 		}
@@ -373,14 +384,14 @@ func TestLoginDrawing(t *testing.T) {
 	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "img-src 'self' data:;") {
 		t.Errorf("CSP %q", csp)
 	}
-	if !strings.Contains(page, "lg:grid-cols-[26rem_1fr]") {
-		t.Error("no second column for the drawing")
+	if !strings.Contains(page, `class="pk-sheetpage pk-sheetpage--plan"`) {
+		t.Error("no place for the drawing")
 	}
 	for path, class := range map[string]string{
-		"/ui/plans/dyndns.svg":      "hidden h-auto max-h-[82vh] w-full lg:block lg:dark:hidden",
-		"/ui/plans/dyndns-dark.svg": "hidden h-auto max-h-[82vh] w-full lg:dark:block",
+		"/ui/plans/dyndns.svg":      `class="pk-sheetpage__plan"`,
+		"/ui/plans/dyndns-dark.svg": `class="pk-sheetpage__plan pk-sheetpage__plan--dark"`,
 	} {
-		img := regexp.MustCompile(`<img src="` + regexp.QuoteMeta(path) + `"[^>]*>`).FindString(page)
+		img := regexp.MustCompile(`<img[^>]*src="` + regexp.QuoteMeta(path) + `\?v=[^"]*"[^>]*>`).FindString(page)
 		if !strings.Contains(img, class) || !strings.Contains(img, `alt=""`) {
 			t.Errorf("%s on the login page: %q", path, img)
 		}
@@ -466,4 +477,63 @@ func TestRightPasswordUsesNoAttempt(t *testing.T) {
 	if s := confirm(password); s != http.StatusTooManyRequests {
 		t.Fatalf("after %d wrong confirmations: %d", loginMaxAttempts, s)
 	}
+}
+
+// TestErrorPages: the web interface answers errors with its own German pages in PK95 Design;
+// /api, /core and /ui-api keep answering JSON.
+func TestErrorPages(t *testing.T) {
+	u := newUI(t, Config{Password: password, Version: "1.8.0-test"})
+	c := newClient(t, u)
+	check := func(name string, res *http.Response, want int, text string) {
+		t.Helper()
+		body := readAll(t, res)
+		if res.StatusCode != want || !strings.Contains(body, fmt.Sprintf(`data-error-page="%d"`, want)) || !strings.Contains(body, text) ||
+			!strings.Contains(body, `class="pk-sheet"`) || res.Header.Get("Content-Type") != "text/html; charset=utf-8" ||
+			res.Header.Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: %d, want the page %d with %q: %v\n%.600s", name, res.StatusCode, want, text, res.Header, body)
+		}
+	}
+	html := []string{"Accept", "text/html"}
+
+	// 404: a page that does not exist; the APIs keep JSON
+	check("404", c.do("GET", "/gibt-es-nicht", "", html...), http.StatusNotFound, "Diese Seite gibt es nicht")
+	check("404 asset", c.do("GET", "/ui/gibt-es-nicht.css", "", html...), http.StatusNotFound, "Diese Seite gibt es nicht")
+	for _, p := range []string{"/api/gibt-es-nicht", "/ui-api/gibt-es-nicht"} {
+		res := c.do("GET", p, "", html...)
+		if res.StatusCode == http.StatusOK || !strings.HasPrefix(res.Header.Get("Content-Type"), "application/json") {
+			t.Errorf("%s: %d %s", p, res.StatusCode, res.Header.Get("Content-Type"))
+		}
+	}
+
+	// 419: a form that has run out (logout with an old token)
+	c.login("admin", password)
+	check("419", c.do("POST", "/logout", form("csrf_token", "alt")), 419, "Formular abgelaufen")
+
+	// 429: too many failed logins, the button counts down
+	other := newClient(t, u)
+	var res *http.Response
+	for range loginMaxAttempts + 1 {
+		token := find(t, formToken, text(t, other.do("GET", "/login", "")))
+		res = other.do("POST", "/login", form("csrf_token", token, "username", "admin", "password", "falsch"))
+	}
+	body := readAll(t, res)
+	if res.StatusCode != http.StatusTooManyRequests || !strings.Contains(body, `data-error-page="429"`) || !strings.Contains(body, "data-pk-wait=") {
+		t.Errorf("429: %d %.400s", res.StatusCode, body)
+	}
+
+	// 403 and 500: rendered the same way
+	for want, text := range map[int]string{http.StatusForbidden: "Kein Zugriff", http.StatusInternalServerError: "Da ist etwas schiefgelaufen"} {
+		rec := httptest.NewRecorder()
+		u.errorPage(rec, httptest.NewRequest("GET", "/", nil), want)
+		check(strconv.Itoa(want), rec.Result(), want, text)
+	}
+}
+
+func readAll(t *testing.T, res *http.Response) string {
+	t.Helper()
+	b, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

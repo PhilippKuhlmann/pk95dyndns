@@ -1,21 +1,31 @@
-// Package ui is the standalone web interface of PK95 DynDNS: the pages of PK95 Core's DynDNS
-// module, built from the PK95 UI kit (web/ui, a copy of ui-kit/dist of PK95 Core v1.42.1).
+// Package ui is the standalone web interface of PK95 DynDNS in PK95 Design (the package of
+// ~/code/pk95design, copied unchanged to web/ui; DynDNS's own behaviour is web/static/dyndns.js).
+// The pages follow PK95 Core's DynDNS module: same titles, texts, columns and order.
 //
 // It is on only when a password is set (PK95_UI_PASSWORD or PK95_UI_PASSWORD_HASH); without
-// one the app answers exactly as before. The pages talk to the app's own API under /ui-api/…
-// (= /api/…) with the session cookie and a CSRF token; the API token never goes to the browser,
-// and the API keeps accepting it as before.
+// one the app answers exactly as before. The pages render on the server from the app's own API,
+// called in-process with the session; their actions call the API under /ui-api/… (= /api/…)
+// with the session cookie and a CSRF token. The API token never goes to the browser, and the
+// API keeps accepting it as before.
 package ui
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
 	"io/fs"
+	"log/slog"
+	"math"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -53,27 +63,29 @@ func (c Config) Enabled() bool { return c.Password != "" || c.PasswordHash != ""
 
 // UI serves the interface and hands everything else to the API.
 type UI struct {
-	c     Config
-	next  http.Handler
-	mux   *routes.Mux
-	pages map[string]*template.Template
-	login *template.Template
+	c      Config
+	next   http.Handler
+	mux    *routes.Mux
+	pages  map[string]*template.Template
+	login  *template.Template // the login and the error pages
+	assets http.Handler
+	etags  map[string]string // ETag of each file under /ui/ and /static/
 
 	sessions *sessions
 	limiter  *limiter
 	pk       *passkeys
 }
 
-// accountPage: /account with the passkeys, in the user menu (not in the sidebar).
-var accountPage = page{Key: "account", Path: "/account", Label: "Passkeys", Icon: "key"}
-
 // page is one entry of the sidebar; the order is Core's menu (api.ManifestFor).
 type page struct {
 	Key, Path, Label, Icon string
 }
 
+// accountPage: /account with the passkeys, in the user menu (not in the sidebar).
+var accountPage = page{Key: "account", Path: "/account", Label: "Passkeys", Icon: "key"}
+
 var pageList = []page{
-	{Key: "overview", Path: "/", Label: "Übersicht", Icon: "globe"},
+	{Key: "overview", Path: "/", Label: "Übersicht", Icon: "home"},
 	{Key: "entries", Path: "/eintraege", Label: "Einträge", Icon: "list"},
 	{Key: "accounts", Path: "/konten", Label: "Konten", Icon: "key"},
 	{Key: "history", Path: "/verlauf", Label: "Verlauf", Icon: "clock"},
@@ -107,13 +119,23 @@ func New(c Config, next http.Handler) (*UI, error) {
 	if err := u.parseTemplates(); err != nil {
 		return nil, err
 	}
+	var err error
+	if u.etags, err = assetTags(); err != nil {
+		return nil, err
+	}
+	web, _ := fs.Sub(webFS, "web")
+	u.assets = http.FileServerFS(web)
 	u.routes()
 	return u, nil
 }
 
 func (u *UI) parseTemplates() error {
-	funcs := template.FuncMap{"icon": icon, "cls": cls, "dict": dict}
-	base, err := template.New("layout.html").Funcs(funcs).ParseFS(webFS, "web/templates/layout.html", "web/templates/partials.html")
+	icons, err := spriteIcons()
+	if err != nil {
+		return err
+	}
+	funcs := u.funcs(icons)
+	base, err := template.New("").Funcs(funcs).ParseFS(webFS, "web/templates/layout.html", "web/templates/partials.html")
 	if err != nil {
 		return err
 	}
@@ -124,7 +146,8 @@ func (u *UI) parseTemplates() error {
 		}
 		u.pages[p.Key] = t
 	}
-	u.login, err = template.New("login.html").Funcs(funcs).ParseFS(webFS, "web/templates/login.html")
+	// login and error pages: the sheet of PK95 Design, with the head of layout.html
+	u.login, err = template.New("").Funcs(funcs).ParseFS(webFS, "web/templates/layout.html", "web/templates/login.html")
 	return err
 }
 
@@ -138,40 +161,54 @@ func (u *UI) routes() {
 	m.HandleFunc("POST /logout", u.handleLogout)
 	m.HandleFunc("GET /login/passkey/options", u.handlePasskeyLoginOptions)
 	m.HandleFunc("POST /login/passkey", u.handlePasskeyLogin)
-	m.HandleFunc("GET /account", u.handlePage(accountPage))
+	m.HandleFunc("GET /account", u.handlePage(accountPage, func(*http.Request) any { return nil }))
 	m.HandleFunc("GET /account/passkeys", u.handlePasskeyList)
 	m.HandleFunc("GET /account/passkeys/options", u.handlePasskeyRegisterOptions)
 	m.HandleFunc("POST /account/passkeys", u.handlePasskeyRegister)
 	m.HandleFunc("DELETE /account/passkeys/{id}", u.handlePasskeyDelete)
 	m.HandleFunc("POST /account/confirm", u.handleConfirm)
 
-	assets, _ := fs.Sub(webFS, "web/ui")
-	m.Handle("GET /ui/", http.StripPrefix("/ui/", staticFiles(assets)))
-	m.HandleFunc("GET /static/app.js", func(w http.ResponseWriter, _ *http.Request) {
-		b, _ := webFS.ReadFile("web/app.js")
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache")
-		_, _ = w.Write(b)
-	})
+	m.HandleFunc("GET /ui/", u.serveAsset)
+	m.HandleFunc("GET /static/", u.serveAsset)
 
 	m.HandleFunc("/ui-api/", u.handleAPI)
+	views := map[string]func(*http.Request) any{
+		"overview": u.overview, "entries": u.entries, "accounts": u.accounts, "history": u.history, "settings": u.settings,
+	}
 	for _, p := range pageList {
 		pattern := "GET " + p.Path
 		if p.Path == "/" {
 			pattern = "GET /{$}"
 		}
-		m.HandleFunc(pattern, u.handlePage(p))
+		m.HandleFunc(pattern, u.handlePage(p, views[p.Key]))
 	}
-	// everything else: the API (and its 404) as without the interface
-	m.Handle("/", u.next)
+	// everything else: a browser gets the 404 page, the rest the API (and its JSON 404) as without the interface
+	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if wantsPage(r) {
+			u.errorPage(w, r, http.StatusNotFound)
+			return
+		}
+		u.next.ServeHTTP(w, r)
+	})
+}
+
+// wantsPage: a browser opening a page that does not exist; /api, /core and /ui-api keep JSON.
+func wantsPage(r *http.Request) bool {
+	p := r.URL.Path
+	for _, prefix := range []string{"/api/", "/core/", "/ui-api/"} {
+		if strings.HasPrefix(p, prefix) || p == strings.TrimSuffix(prefix, "/") {
+			return false
+		}
+	}
+	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
 // ServeHTTP adds the security headers to the interface's own answers.
 func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/core/") {
 		h := w.Header()
-		// Alpine evaluates its expressions with Function(): 'unsafe-eval'; no inline scripts.
-		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-eval'; "+
+		// no inline scripts; the blocks set custom properties inline (style="--pk-min: …")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; "+
 			"style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; "+
 			"frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -181,18 +218,60 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	u.mux.ServeHTTP(w, r)
 }
 
-// staticFiles serves the UI kit without directory listings.
-func staticFiles(fsys fs.FS) http.Handler {
-	files := http.FileServerFS(fsys)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "" || strings.HasSuffix(r.URL.Path, "/") {
+// serveAsset serves PK95 Design (/ui/) and DynDNS's own script and style (/static/) without
+// directory listings. The pages link them with ?v=<version>: kept a week; anything else (the
+// fonts of fonts.css, a stale tab) revalidates by its ETag, so an update never shows an old file.
+func (u *UI) serveAsset(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Path
+	if u.etags[p] == "" {
+		if wantsPage(r) {
+			u.errorPage(w, r, http.StatusNotFound)
+		} else {
 			http.NotFound(w, r)
-			return
 		}
-		// the pages load them with ?v=<version>
-		w.Header().Set("Cache-Control", "public, max-age=86400")
-		files.ServeHTTP(w, r)
+		return
+	}
+	if r.URL.Query().Get("v") == u.c.Version {
+		w.Header().Set("Cache-Control", "public, max-age=604800, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+	w.Header().Set("ETag", u.etags[p])
+	u.assets.ServeHTTP(w, r)
+}
+
+// spriteIcons: the symbols of ui/icons.svg; {{icon}} refuses others, so a typo fails the page test.
+func spriteIcons() (map[string]bool, error) {
+	b, err := webFS.ReadFile("web/ui/icons.svg")
+	if err != nil {
+		return nil, err
+	}
+	icons := map[string]bool{}
+	for _, m := range regexp.MustCompile(`<symbol[^>]* id="([a-z0-9-]+)"`).FindAllSubmatch(b, -1) {
+		icons[string(m[1])] = true
+	}
+	if len(icons) == 0 {
+		return nil, errors.New("ui: no symbols in ui/icons.svg")
+	}
+	return icons, nil
+}
+
+// assetTags: an ETag per embedded file of ui/ and static/, keyed by its path ("/ui/…").
+func assetTags() (map[string]string, error) {
+	tags := map[string]string{}
+	err := fs.WalkDir(webFS, "web", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !(strings.HasPrefix(p, "web/ui/") || strings.HasPrefix(p, "web/static/")) {
+			return err
+		}
+		b, err := webFS.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(b)
+		tags[strings.TrimPrefix(p, "web")] = `"` + hex.EncodeToString(sum[:8]) + `"`
+		return nil
 	})
+	return tags, err
 }
 
 // ---------------------------------------------------------------- pages
@@ -205,33 +284,141 @@ type pageData struct {
 	CSRF     string
 	Version  string
 	Demo     bool
+	Data     any
 }
 
-func (u *UI) handlePage(p page) http.HandlerFunc {
+func (u *UI) handlePage(p page, view func(*http.Request) any) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s := u.sessions.get(r)
 		if s == nil {
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
-		u.render(w, u.pages[p.Key], http.StatusOK, pageData{
+		var buf bytes.Buffer
+		err := u.pages[p.Key].ExecuteTemplate(&buf, "layout", pageData{
 			Page: p, Pages: pageList, User: s.user, Initials: initials(s.user), CSRF: s.csrf, Version: u.c.Version,
-			Demo: u.c.Demo,
+			Demo: u.c.Demo, Data: view(r),
 		})
+		if err != nil {
+			slog.Error("ui: page", "page", p.Key, "error", err)
+			u.errorPage(w, r, http.StatusInternalServerError)
+			return
+		}
+		pageHeaders(w)
+		w.WriteHeader(http.StatusOK)
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(buf.Bytes())
+		}
 	}
 }
 
-func (u *UI) render(w http.ResponseWriter, t *template.Template, status int, data any) {
-	var b strings.Builder
-	if err := t.Execute(&b, data); err != nil {
+func pageHeaders(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+}
+
+// render writes a template of the login set (the login page).
+func (u *UI) render(w http.ResponseWriter, name string, status int, data any) {
+	var buf bytes.Buffer
+	if err := u.login.ExecuteTemplate(&buf, name, data); err != nil {
+		slog.Error("ui: template", "name", name, "error", err)
 		http.Error(w, "Interner Fehler.", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
+	pageHeaders(w)
 	w.WriteHeader(status)
-	_, _ = w.Write([]byte(b.String()))
+	_, _ = w.Write(buf.Bytes())
 }
+
+// get calls the API in-process, authenticated by the session (api.Trusted); the answer lands in
+// v. It returns the API's error message ("" on success).
+func (u *UI) get(r *http.Request, path string, q url.Values, v any) string {
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, path, nil)
+	if err != nil {
+		return "Interner Fehler."
+	}
+	req.Header.Set("Accept", "application/json")
+	req.RemoteAddr = r.RemoteAddr
+	rec := httptest.NewRecorder()
+	u.next.ServeHTTP(rec, api.Trusted(req))
+	if rec.Code != http.StatusOK {
+		var e struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(rec.Body.Bytes(), &e) != nil || e.Error == "" {
+			e.Error = fmt.Sprintf("Fehler %d.", rec.Code)
+		}
+		return e.Error
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), v); err != nil {
+		slog.Error("ui: api answer", "path", path, "error", err)
+		return "Die Antwort von PK95 DynDNS ist nicht lesbar."
+	}
+	return ""
+}
+
+// ---------------------------------------------------------------- error pages
+
+// errorView: an error page of PK95 Design (site/seiten/fehler*.html).
+type errorView struct {
+	Version, Title, Text, Href, Button string
+	Code, Wait                         int
+}
+
+// errorPages: what each error says and the one way on.
+var errorPages = map[int]errorView{
+	http.StatusForbidden: {Title: "Kein Zugriff", Text: "Diese Seite ist für dein Konto gesperrt.", Href: "/", Button: "Zur Übersicht"},
+	http.StatusNotFound: {Title: "Diese Seite gibt es nicht", Text: "Vielleicht ist die Adresse falsch geschrieben. Alle Seiten von PK95 DynDNS erreichst du über die Übersicht.",
+		Href: "/", Button: "Zur Übersicht"},
+	419: {Title: "Formular abgelaufen", Text: "Das Formular war zu lange offen oder du bist inzwischen abgemeldet. Lade die Seite neu und versuche es noch einmal.",
+		Href: "/", Button: "Neu laden"},
+	http.StatusTooManyRequests: {Title: "Zu viele Versuche", Text: "Zum Schutz vor fremden Zugriffen ist die Anmeldung kurz gesperrt.", Href: "/login", Button: "Zur Anmeldung"},
+	http.StatusInternalServerError: {Title: "Da ist etwas schiefgelaufen", Text: "Der Fehler liegt an PK95 DynDNS, nicht an dir. Kommt er wieder, steht der Grund im Protokoll.",
+		Href: "", Button: "Neu laden"},
+}
+
+// errorPage writes the error page of code.
+func (u *UI) errorPage(w http.ResponseWriter, r *http.Request, code int) {
+	v, ok := errorPages[code]
+	if !ok {
+		v = errorPages[http.StatusInternalServerError]
+	}
+	v.Version, v.Code = u.c.Version, code
+	u.writeError(w, r, v)
+}
+
+// lockedPage: the 429 page after too many failed logins; its button counts down the wait.
+func (u *UI) lockedPage(w http.ResponseWriter, r *http.Request, wait time.Duration) {
+	v := errorPages[http.StatusTooManyRequests]
+	v.Version, v.Code = u.c.Version, http.StatusTooManyRequests
+	v.Wait = max(1, int(math.Ceil(wait.Seconds())))
+	minutes := max(1, int(math.Ceil(wait.Minutes())))
+	if minutes == 1 {
+		v.Text += " Versuche es in einer Minute noch einmal."
+	} else {
+		v.Text += fmt.Sprintf(" Versuche es in %d Minuten noch einmal.", minutes)
+	}
+	u.writeError(w, r, v)
+}
+
+func (u *UI) writeError(w http.ResponseWriter, r *http.Request, v errorView) {
+	var buf bytes.Buffer
+	if err := u.login.ExecuteTemplate(&buf, "error", v); err != nil {
+		slog.Error("ui: error page", "code", v.Code, "error", err)
+		http.Error(w, v.Title, v.Code)
+		return
+	}
+	pageHeaders(w)
+	w.WriteHeader(v.Code)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(buf.Bytes())
+	}
+}
+
+// ---------------------------------------------------------------- the browser's API
 
 // handleAPI passes /ui-api/<route> to the API as /api/<route>, authenticated by the session.
 // Every request other than GET needs the session's CSRF token (X-CSRF-Token).
@@ -273,74 +460,37 @@ func initials(user string) string {
 	return string(out)
 }
 
-// icon is an icon of the UI kit's sprite (Heroicons outline).
-func icon(name, class string) template.HTML {
-	return template.HTML(`<svg class="` + template.HTMLEscapeString(class) +
-		`" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><use href="/ui/icons.svg#` +
-		template.HTMLEscapeString(name) + `"></use></svg>`)
-}
+// ---------------------------------------------------------------- template functions
 
-const btnBase = "items-center justify-center gap-1.5 rounded-lg font-DINPro-bold shadow-xs transition-colors focus:outline-hidden " +
-	"focus:ring-2 focus:ring-offset-2 disabled:opacity-50 dark:focus:ring-offset-gray-800"
-
-const symBase = "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white shadow-xs " +
-	"transition-colors focus:outline-hidden focus:ring-2 focus:ring-offset-2 disabled:opacity-50 dark:border-gray-600 " +
-	"dark:bg-gray-800 dark:hover:bg-gray-700 dark:focus:ring-offset-gray-800"
-
-const panelBase = "rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-800"
-
-// classes are the class lists of Core's Blade components (x-input.button, x-panel, …) the
-// templates use by name: {{cls "btn-gray"}}.
-var classes = map[string]string{
-	"btn":               btnBase + " inline-flex px-4 py-2 text-sm bg-cerulean-600 text-white hover:bg-cerulean-700 focus:ring-cerulean-500",
-	"btn-gray":          btnBase + " inline-flex px-4 py-2 text-sm bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 focus:ring-cerulean-500 dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600 dark:hover:bg-gray-600",
-	"btn-sm":            btnBase + " inline-flex px-3 py-1.5 text-xs bg-cerulean-600 text-white hover:bg-cerulean-700 focus:ring-cerulean-500",
-	"btn-sm-gray":       btnBase + " inline-flex px-3 py-1.5 text-xs bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 focus:ring-cerulean-500 dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600 dark:hover:bg-gray-600",
-	"sym":               symBase + " text-cerulean-600 hover:border-cerulean-300 hover:bg-cerulean-50 focus:ring-cerulean-500 dark:text-cerulean-400",
-	"sym-rot":           symBase + " text-red-600 hover:border-red-300 hover:bg-red-50 focus:ring-red-500 dark:text-red-400",
-	"sym-grau":          symBase + " text-gray-600 hover:border-gray-300 hover:bg-gray-50 focus:ring-cerulean-500 dark:text-gray-300",
-	"panel":             panelBase + " p-5",
-	"panel-eng":         panelBase + " p-4",
-	"panel-keins":       panelBase,
-	"callout":           "flex flex-wrap items-center justify-between gap-3 p-4 shadow-xs transition rounded-xl border border-cerulean-200 bg-cerulean-50 hover:border-cerulean-400 dark:bg-cerulean-900/10 dark:border-cerulean-800 dark:hover:border-cerulean-600",
-	"callout-gelb":      "flex flex-wrap items-center justify-between gap-3 p-4 shadow-xs transition rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-700/60 dark:bg-amber-900/20",
-	"callout-head":      "font-DINPro-bold text-cerulean-900 dark:text-cerulean-200",
-	"callout-text":      "text-sm text-cerulean-700 dark:text-cerulean-400",
-	"callout-gelb-head": "font-DINPro-bold text-amber-900 dark:text-amber-200",
-	"callout-gelb-text": "text-sm text-amber-800 dark:text-amber-300",
-	"label":             "block font-medium text-sm text-gray-900 dark:text-gray-100",
-	"hilfe":             "mt-1 block text-xs text-gray-500 dark:text-gray-400",
-	"input":             "rounded-lg shadow-xs dark:bg-gray-700 dark:text-gray-100 disabled:opacity-60",
-	"select":            "w-full rounded-lg border bg-white px-3 py-2 text-base shadow-xs dark:bg-gray-700 text-gray-900 dark:text-gray-100 disabled:opacity-60",
-	"textarea":          "w-full min-w-0 resize-y font-mono text-xs leading-relaxed rounded-lg shadow-xs dark:bg-gray-700 dark:text-gray-100",
-	"checkbox":          "mt-0.5 rounded border-gray-300 text-cerulean-600 focus:ring-cerulean-500 dark:border-gray-600 dark:bg-gray-700",
-	"field-ok":          "border-gray-300 dark:border-gray-700 focus:border-cerulean-500 focus:ring-cerulean-500",
-	"link":              "text-sm font-medium text-cerulean-700 hover:underline dark:text-cerulean-300",
-	"thead":             "border-b border-gray-200 text-xs uppercase tracking-wide text-gray-500 dark:border-gray-700 dark:text-gray-400",
-	"tbody":             "divide-y divide-gray-100 dark:divide-gray-700",
-	"chips":             "flex flex-wrap gap-1",
-	"chip-on":           "rounded-lg border transition-colors px-3 py-1.5 text-sm border-cerulean-600 bg-cerulean-600 text-white",
-	"chip-off":          "rounded-lg border transition-colors px-3 py-1.5 text-sm border-gray-200 bg-white text-gray-700 hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700",
-	"filter-select":     "w-full rounded-lg border bg-white px-3 py-2 text-base shadow-xs dark:bg-gray-700 text-gray-900 dark:text-gray-100 border-gray-300 dark:border-gray-700 focus:border-cerulean-500 dark:focus:border-cerulean-500 focus:ring-cerulean-500",
-}
-
-// cls returns the class list of a component; an unknown name is a template error.
-func cls(name string) (string, error) {
-	c, ok := classes[name]
-	if !ok {
-		return "", fmt.Errorf("ui: unknown class set %q", name)
+func (u *UI) funcs(icons map[string]bool) template.FuncMap {
+	return template.FuncMap{
+		// icon: a symbol of ui/icons.svg (site/bausteine/symbole.html)
+		"icon": func(name string) (template.HTML, error) {
+			if !icons[name] {
+				return "", fmt.Errorf("icon %q is not in ui/icons.svg", name)
+			}
+			return template.HTML(`<svg class="pk-icon" aria-hidden="true"><use href="/ui/icons.svg?v=` +
+				template.HTMLEscapeString(u.c.Version) + `#` + name + `"/></svg>`), nil
+		},
+		"when": when,
+		"ago":  func(ms int64) string { return ago(ms, u.c.Now()) },
+		"json": func(v any) (string, error) {
+			b, err := json.Marshal(v)
+			return string(b), err
+		},
+		"dict": func(kv ...any) (map[string]any, error) {
+			if len(kv)%2 != 0 {
+				return nil, errors.New("ui: dict needs pairs")
+			}
+			m := map[string]any{}
+			for i := 0; i+1 < len(kv); i += 2 {
+				k, ok := kv[i].(string)
+				if !ok {
+					return nil, errors.New("ui: dict keys are strings")
+				}
+				m[k] = kv[i+1]
+			}
+			return m, nil
+		},
 	}
-	return c, nil
-}
-
-// dict builds the argument of a template call: dict "key" value "key" value.
-func dict(kv ...string) (map[string]string, error) {
-	if len(kv)%2 != 0 {
-		return nil, fmt.Errorf("ui: dict needs pairs")
-	}
-	m := map[string]string{}
-	for i := 0; i < len(kv); i += 2 {
-		m[kv[i]] = kv[i+1]
-	}
-	return m, nil
 }

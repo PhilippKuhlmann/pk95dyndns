@@ -198,6 +198,7 @@ func visit(t *testing.T, a *app) (doFunc, string) {
 	do := func(method, path, body, csrf string) (int, string) {
 		t.Helper()
 		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		req.Header.Set("Accept", "text/html,application/json")
 		if csrf != "" {
 			req.Header.Set("X-CSRF-Token", csrf)
 		}
@@ -486,6 +487,75 @@ func TestTrustedProxiesSetup(t *testing.T) {
 		}
 		if got := login("example-password", "203.0.113.8"); got != want {
 			t.Errorf("core %v, another visitor: %d, want %d", core, got, want)
+		}
+	}
+}
+
+// TestDesignOnly: every page of the web interface, the login and an error page use PK95 Design
+// alone, here with the demo's data (tables, dialogs, filled settings): nothing of the old kit
+// (pk95.css, pk95.js, icons.json, Tailwind classes, Alpine), no colour as a hex value, and no
+// stored secret of an account or the FRITZ!Box in any page.
+func TestDesignOnly(t *testing.T) {
+	a := startDemo(t)
+	do, login := visit(t, a)
+	pages := map[string]string{"/login": login}
+	for _, p := range []string{"/", "/eintraege", "/eintraege?state=ok", "/konten", "/verlauf", "/verlauf?art=update", "/einstellungen", "/account"} {
+		status, body := do("GET", p, "", "")
+		if status != http.StatusOK || !strings.Contains(body, "data-page") {
+			t.Fatalf("%s: %d", p, status)
+		}
+		pages[p] = body
+	}
+	_, pages["404"] = do("GET", "/gibt-es-nicht", "", "")
+	if !strings.Contains(pages["/eintraege"], `id="entries"`) || !strings.Contains(pages["/konten"], `id="accounts"`) ||
+		!strings.Contains(pages["/verlauf"], `id="history"`) {
+		t.Fatal("the demo's tables are missing")
+	}
+
+	classes := regexp.MustCompile(`class="([^"]*)"`)
+	alpine := regexp.MustCompile(`\s(x-[a-z]+|:[a-z-]+|@[a-z]+)=|Alpine`)
+	hex := regexp.MustCompile(`#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3}(?:[0-9a-fA-F]{2})?)?\b`)
+	for p, page := range pages {
+		for _, m := range classes.FindAllStringSubmatch(page, -1) {
+			for _, cl := range strings.Fields(m[1]) {
+				// pk-: the design's blocks; dd-: static/dyndns.css; red: a red entry of pk-menu
+				if !strings.HasPrefix(cl, "pk-") && !strings.HasPrefix(cl, "dd-") && cl != "pk" && cl != "red" {
+					t.Errorf("%s: class %q is not from PK95 Design", p, cl)
+				}
+			}
+		}
+		if m := alpine.FindString(page); m != "" {
+			t.Errorf("%s: Alpine is back: %q", p, m)
+		}
+		if m := hex.FindString(page); m != "" {
+			t.Errorf("%s: a colour as hex value: %q", p, m)
+		}
+		for _, old := range []string{"pk95.css", "pk95.js", "icons.json", "/static/app.js"} {
+			if strings.Contains(page, old) {
+				t.Errorf("%s still links %s", p, old)
+			}
+		}
+		for _, secret := range []string{"demo-cloudflare-token", "demo-desec-token", "demo-duckdns-token", "demo-fritzbox-password"} {
+			if strings.Contains(page, secret) {
+				t.Errorf("%s shows a stored secret", p)
+			}
+		}
+	}
+	for _, f := range []string{"/static/dyndns.css", "/static/dyndns.js"} {
+		status, body := do("GET", f, "", "")
+		if status != http.StatusOK {
+			t.Fatalf("%s: %d", f, status)
+		}
+		if m := hex.FindString(body); m != "" {
+			t.Errorf("%s: a colour as hex value: %q", f, m)
+		}
+		if strings.Contains(body, "Alpine") || strings.Contains(body, "x-data") {
+			t.Errorf("%s still uses Alpine", f)
+		}
+	}
+	for _, old := range []string{"/ui/pk95.css", "/ui/pk95.js", "/ui/icons.json"} {
+		if status, _ := do("GET", old, "", ""); status != http.StatusNotFound {
+			t.Errorf("%s of the old kit is still there: %d", old, status)
 		}
 	}
 }

@@ -49,7 +49,7 @@ const tagline = "Hält DynDNS-Einträge (IPv4 und IPv6) bei spDYN, Cloudflare, I
 
 type loginData struct {
 	CSRF, Username, Error, Version, Tagline string
-	Demo                                    bool
+	Demo, Remember                          bool
 }
 
 func (u *UI) handleLoginPage(w http.ResponseWriter, r *http.Request) {
@@ -65,8 +65,8 @@ func (u *UI) renderLogin(w http.ResponseWriter, r *http.Request, status int, use
 	token := randomToken()
 	http.SetCookie(w, &http.Cookie{Name: loginCookie, Value: token, Path: "/login", MaxAge: 3600,
 		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secure(r)})
-	u.render(w, u.login, status, loginData{CSRF: token, Username: username, Error: msg, Version: u.c.Version, Tagline: tagline,
-		Demo: u.c.Demo})
+	u.render(w, "login", status, loginData{CSRF: token, Username: username, Error: msg, Version: u.c.Version, Tagline: tagline,
+		Demo: u.c.Demo, Remember: r.Method == http.MethodPost && r.PostForm.Get("remember") == "1"})
 }
 
 func (u *UI) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -83,7 +83,7 @@ func (u *UI) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	keys := u.loginKeys(r, username)
 	if !u.limiter.take(keys...) { // counted before the check: parallel attempts cannot pass the limit
-		u.renderLogin(w, r, http.StatusTooManyRequests, username, msgTooMany)
+		u.lockedPage(w, r, u.limiter.wait(keys...))
 		return
 	}
 	if !u.checkCredentials(username, password) {
@@ -118,7 +118,7 @@ func (u *UI) handleLogout(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxFormBody)
 	if s := u.sessions.get(r); s != nil {
 		if err := r.ParseForm(); err != nil || !equal(r.PostForm.Get("csrf_token"), s.csrf) {
-			http.Error(w, "Ungültige Anfrage.", http.StatusForbidden)
+			u.errorPage(w, r, 419) // the form ran out: the page of PK95 Design
 			return
 		}
 		u.sessions.remove(r)
@@ -461,6 +461,20 @@ func (l *limiter) blocked(keys ...string) bool {
 		}
 	}
 	return false
+}
+
+// wait: how long until the blocked keys take an attempt again.
+func (l *limiter) wait(keys ...string) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	var out time.Duration
+	for _, k := range keys {
+		if h := l.recent(k, now); len(h) >= loginMaxAttempts {
+			out = max(out, h[len(h)-loginMaxAttempts].Add(loginDecay).Sub(now))
+		}
+	}
+	return out
 }
 
 // take counts an attempt for every key unless one of them is blocked; false: blocked, nothing

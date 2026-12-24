@@ -24,12 +24,12 @@
                 {{- end}}
                 <form method="POST" action="/login">
                     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-                    <div class="pk-field"><label class="pk-label" for="username">Benutzername</label><input class="pk-input" id="username" name="username" value="{{if .Username}}{{.Username}}{{else if .Demo}}demo{{end}}" autocomplete="username" required autofocus></div>
+                    <div class="pk-field"><label class="pk-label" for="username">Benutzername</label><input class="pk-input" id="username" name="username" value="{{if .Username}}{{.Username}}{{else if .Demo}}demo{{end}}" autocomplete="username" required{{if not .Demo}} autofocus{{end}}></div>
                     <div class="pk-field"><label class="pk-label" for="password">Passwort</label>
                         <div class="pk-inputwrap"><input class="pk-input" id="password" name="password" type="password" autocomplete="current-password"{{if .Demo}} value="pk95-demo-2026"{{end}} required><button type="button" class="pk-iconbtn" data-pk-password aria-pressed="false" aria-label="Passwort anzeigen">{{icon "eye"}}</button></div>
                     </div>
                     <label class="pk-check"><input type="checkbox" id="remember_me" name="remember" value="1"{{if .Remember}} checked{{end}}><span>Angemeldet bleiben</span></label>
-                    <button type="submit" class="pk-btn pk-btn--wide">Anmelden</button>
+                    <button type="submit" class="pk-btn pk-btn--wide"{{if .Demo}} autofocus{{end}}>Anmelden</button>
                 </form>
                 <div data-passkey-login hidden>
                     <div class="pk-or">oder</div>

@@ -203,7 +203,7 @@ func TestLogin(t *testing.T) {
 			}
 			res := c.do("GET", "/login", "")
 			body := text(t, res)
-			if res.StatusCode != 200 || !strings.Contains(body, "Anmeldung · PK95 DynDNS") {
+			if res.StatusCode != 200 || !strings.Contains(body, "<title>PK95 DynDNS - Anmeldung</title>") {
 				t.Fatalf("login page: %d", res.StatusCode)
 			}
 			ck := c.cookies[loginCookie]
@@ -286,7 +286,7 @@ func TestPagesAndAPI(t *testing.T) {
 	for _, p := range pageList {
 		res := c.do("GET", p.Path, "")
 		body := text(t, res)
-		if res.StatusCode != 200 || !strings.Contains(body, "<title>"+p.Label+" · PK95 DynDNS</title>") ||
+		if res.StatusCode != 200 || !strings.Contains(body, "<title>PK95 DynDNS - "+p.Label+"</title>") ||
 			!strings.Contains(body, `href="`+p.Path+`" aria-current="page"`) || !strings.Contains(body, "data-page") {
 			t.Fatalf("%s: %d", p.Path, res.StatusCode)
 		}

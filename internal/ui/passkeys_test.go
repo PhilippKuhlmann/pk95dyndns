@@ -263,7 +263,7 @@ func TestPasskeysOffWithoutURL(t *testing.T) {
 				}
 			}
 			// the page itself is there and explains it (the script reads the 404)
-			if res := c.do("GET", "/account", ""); res.StatusCode != 200 || !strings.Contains(text(t, res), "<title>Passkeys · PK95 DynDNS</title>") {
+			if res := c.do("GET", "/account", ""); res.StatusCode != 200 || !strings.Contains(text(t, res), "<title>PK95 DynDNS - Passkeys</title>") {
 				t.Fatalf("/account: %d", res.StatusCode)
 			}
 		})

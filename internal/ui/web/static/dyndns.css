@@ -5,7 +5,6 @@
 /* Spacing between the parts of a panel, around content of a flush panel, narrow cards */
 .dd-gap { margin-top: var(--pk-space-3); }
 .dd-pad { padding: var(--pk-space-4); }
-.dd-narrow { max-width: 780px; }
 .dd-w40 { width: 40%; }
 .dd-nowrap { white-space: nowrap; }
 /* the filters above a table: as many side by side as fit, one below the other on a phone */
